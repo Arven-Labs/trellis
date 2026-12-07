@@ -227,6 +227,9 @@ jobs:
           mm "alice: rad sync --fetch" alice "$R1" rad sync --fetch
           waitfor "alice: patch do bob aparece" 20 "Add CONTRIB" alice "$R1" rad patch list
           mm "alice: rad patch show" alice "$R1" rad patch show "$PATCH"
+          mm "alice: pede mudancas (review --reject)" alice "$R1" rad patch review "$PATCH" --reject --message "Ajuste o texto"
+          mm "bob: ve a revisao e atualiza o patch (commit --amend e push --force)" bob "$BOB_WC" bash -c 'rad sync --fetch; rad patch show "$1"; git checkout -q feat-contrib; echo "mais uma linha" >> CONTRIB.md; git add CONTRIB.md; git commit -q --amend -m "Add CONTRIB (v2)"; git push --force -o patch.message="v2"' _ "$PATCH"
+          waitfor "alice: a revisao 2 do patch aparece" 20 "revised|updated" alice "$R1" rad patch show "$PATCH"
           mm "alice: comenta e aprova o patch" alice "$R1" bash -c "rad patch comment $PATCH --message 'Comentario de revisao'; rad patch review $PATCH --accept --no-message; rad patch show $PATCH"
           mm "alice: checkout do patch, merge e push na main" alice "$R1" bash -c "rad patch checkout $PATCH && git checkout -q main && git merge --ff-only patch/${PATCH:0:7} && git push rad main; git log --oneline -3"
           mm "alice: patches mesclados" alice "$R1" rad patch list --merged
@@ -268,9 +271,11 @@ jobs:
           mm "alice: segue a carol e sincroniza" alice "$ROOT/alice/demo2" bash -c "rad follow $DID_C --alias carol; rad sync --fetch"
           mm "alice: adiciona carol como delegada (limiar 1)" alice "$ROOT/alice/demo2" rad id update --title "Add carol" --description "" --delegate "$DID_C" --no-confirm
           mm "alice: delegados" alice "$ROOT/alice/demo2" bash -c 'rad inspect --delegates; rad id list'
-          waitfor "carol: ve a carol como delegada" 20 "$NID_C" carol "$ROOT/carol/demo2" rad inspect --delegates
+          waitfor "carol (sem rodar rad sync): ve a carol como delegada?" 20 "$NID_C" carol "$ROOT/carol/demo2" rad inspect --delegates
+          mm "carol: rad sync --fetch e delegados" carol "$ROOT/carol/demo2" bash -c 'rad sync --fetch; rad inspect --delegates; rad id list'
           mm "carol (limiar 1, 2 delegados): remove a alice sozinha, como se a chave dela tivesse sido perdida" carol "$ROOT/carol/demo2" rad id update --title "Remove alice" --description "alice perdeu a chave" --rescind "$DID_A" --no-confirm
           mm "carol: delegados depois" carol "$ROOT/carol/demo2" bash -c 'rad inspect --delegates; rad id list'
+          mm "alice (removida): sincroniza, ve os delegados, tenta mudar a identidade e empurrar na main" alice "$ROOT/alice/demo2" bash -c 'rad sync --fetch; rad inspect --delegates; rad id update --title "alice tenta" --description x --visibility private --no-confirm; echo volta >> README.md; git commit -q -am "alice depois de removida"; git push rad main; git ls-remote rad'
 
           mkrepo demo3; RID3="$RIDX"; need RID3 "$RID3"
           clone_retry carol "$RID3"
@@ -290,6 +295,7 @@ jobs:
           sleep 3
           clone_retry dave "$RID" 4
           mm "dave: rad node status" dave "$ROOT" rad node status
+          mm "memoria e disco dos nos (rss em KiB)" alice "$ROOT" bash -c 'ps -o pid,rss,vsz,args -C radicle-node; du -sh "$0"/alice/home "$0"/bob/home' "$ROOT"
 
           # ---- I. radicle-httpd (API HTTP local)
           echo "::group::[radicle-httpd] download, verificacao e execucao"
@@ -308,10 +314,15 @@ jobs:
             "$HTTPD" --help 2>&1 | head -30
             ( export RAD_HOME="$ROOT/alice/home"; nohup "$HTTPD" --listen 127.0.0.1:8080 > "$ROOT/httpd.out" 2>&1 < /dev/null & )
             sleep 4
-            for p in /api/v1 /api/v1/projects "/api/v1/projects/$RID" "/api/v1/projects/$RID/patches" "/api/v1/projects/$RID/issues"; do
-              echo "--- GET $p"; curl -sS -m 10 -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080$p" | cut -c1-700 | head -12
+            for p in /api/v1 /api/v1/node /api/v1/stats /api/v1/repos "/api/v1/repos/$RID" "/api/v1/repos/$RID/patches" "/api/v1/repos/$RID/issues" "/api/v1/repos/$RID/commits"; do
+              echo "--- GET $p"; curl -sS -m 10 -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080$p" | cut -c1-900 | head -12
             done
-            echo "--- POST sem autenticacao (esperado: recusa)"; curl -sS -m 10 -X POST -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080/api/v1/projects/$RID/issues" -H 'content-type: application/json' -d '{}' | cut -c1-300 | head -5
+            echo "--- POST sem autenticacao em rota de escrita inexistente (esperado: recusa)"; curl -sS -m 10 -X POST -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080/api/v1/repos/$RID/issues" -H 'content-type: application/json' -d '{}' | cut -c1-300 | head -5
+            echo "--- clone com git puro (sem rad) por HTTP"
+            git clone "http://127.0.0.1:8080/${RID#rad:}.git" "$RUNNER_TEMP/httpd-clone" 2>&1 | head -5; echo "git clone http exit=${PIPESTATUS[0]}"
+            git -C "$RUNNER_TEMP/httpd-clone" log --oneline -5 2>&1 | head -5
+            echo "--- push com git puro por HTTP (esperado: recusa)"
+            ( cd "$RUNNER_TEMP/httpd-clone" && git checkout -q -b tentativa && echo t > t.txt && git add t.txt && GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@example.invalid GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@example.invalid git commit -q -m tentativa && timeout 30 git push origin tentativa 2>&1 | head -6; echo "git push http exit=${PIPESTATUS[0]}" )
             echo "--- saida do httpd"; cat "$ROOT/httpd.out" | head -20
             pkill -f 'radicle-httpd' || true
           )
@@ -363,7 +374,11 @@ jobs:
           mkdir -p "$ROOT/alice-keyonly/home"; cp -a "$ROOT/alice/home/keys" "$ROOT/alice-keyonly/home/keys"; cp "$ROOT/alice/home/config.json" "$ROOT/alice-keyonly/home/config.json"
           startnode alice-keyonly
           mm "so a chave: rad self" alice-keyonly "$ROOT" rad self
-          clone_retry alice-keyonly "$RID" 6
+          sleep 6
+          mm "so a chave: rad node status (conectou em bob e carol?)" alice-keyonly "$ROOT" rad node status
+          mm "rad clone --help" alice-keyonly "$ROOT" rad clone --help
+          clone_retry alice-keyonly "$RID" 3
+          mm "so a chave: rad clone --seed bob (se o anterior falhou)" alice-keyonly "$ROOT/alice-keyonly" bash -c '[ -d demo ] && echo "ja clonado" || rad clone "$1" --seed "$2"' _ "$RID" "$NID_B"
           mm "so a chave: delegados, patches e push de novo commit" alice-keyonly "$ROOT/alice-keyonly/demo" bash -c 'rad inspect --delegates; rad patch list --all; git checkout -q main; echo so-chave > so-chave.txt && git add so-chave.txt && git commit -q -m "commit so com a chave" && git push rad main; git ls-remote rad'
           mm "so a chave: para o no" alice-keyonly "$ROOT" rad node stop
 
@@ -389,13 +404,17 @@ jobs:
           tree="$(git --git-dir="$SD" rev-parse "$good^{tree}")"
           forged="$(git --git-dir="$SD" commit-tree "$tree" -p "$good" -m forged-commit)"; echo "commit forjado = $forged"
           git --git-dir="$SD" update-ref "refs/namespaces/$NID_A/refs/heads/main" "$forged"; echo "update-ref exit=$?"
+          echo "premissa: a ref da alice no storage do no adulterado agora e $(git --git-dir="$SD" rev-parse "refs/namespaces/$NID_A/refs/heads/main") (forjado=$forged)"
+          echo "premissa: o commit assinado continua no storage: $(git --git-dir="$SD" cat-file -t "$good")"
           echo "::endgroup::"
           startnode alice-restored
           startnode eve
           mm "eve (fresca) conecta ao no adulterado" eve "$ROOT" rad node connect "$NID_A@127.0.0.1:8776"
           sleep 3
           clone_retry eve "$RID" 4
-          mm "eve: o commit forjado chegou?" eve "$ROOT/eve" bash -c 'ls; for d in */; do (cd "$d" 2>/dev/null && git log --all --oneline | head -8 && git log --all --oneline | grep -c forged-commit); done; echo "--- storage da eve:"; ls "$RAD_HOME/storage"; for s in "$RAD_HOME"/storage/*; do git --git-dir="$s" log --all --oneline 2>&1 | grep -c forged-commit; done'
+          mm "eve: o commit forjado chegou? (esperado: 0 no checkout e no storage)" eve "$ROOT/eve" bash -c 'cd demo && git log --all --oneline | head -8; echo "forjado no checkout: $(git log --all --oneline | grep -c forged-commit)"; for s in "$RAD_HOME"/storage/*; do echo "ref da alice no storage da eve: $(git --git-dir="$s" rev-parse "refs/namespaces/$1/refs/heads/main")"; echo "forjado no storage da eve: $(git --git-dir="$s" log --all --oneline | grep -c forged-commit)"; done' _ "$NID_A"
+          mm "eve: rad inspect --sigrefs" eve "$ROOT/eve/demo" rad inspect --sigrefs
+          mm "no adulterado: rad node status (inclui o fim do log)" alice-restored "$ROOT" rad node status
           mm "eve: rad node status" eve "$ROOT" rad node status
           mm "restaurado adulterado: parar" alice-restored "$ROOT" rad node stop
           mm "dave e eve: parar" dave "$ROOT" rad node stop
@@ -406,6 +425,7 @@ jobs:
         if: always()
         timeout-minutes: 3
         run: |
+          echo "arquivos do diretorio node (alice):"; ls -la "$RUNNER_TEMP/m/alice/home/node" 2>&1 | head -20
           for d in "$RUNNER_TEMP"/m/*/home; do
             [ -f "$d/node/node.log" ] || continue
             echo "::group::node.log de $(basename "$(dirname "$d")") (ultimas 60 linhas)"
