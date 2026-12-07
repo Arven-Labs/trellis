@@ -371,12 +371,25 @@ jobs:
           mm "restaurado: para o no" alice-restored "$ROOT" rad node stop
 
           # K2: so a chave (sem storage), recuperando pela rede
+          # controle: a copia completa restaurada de novo (mesmo NID, mesmos peers estaticos) conecta em bob e carol no mesmo prazo?
+          mkdir -p "$ROOT/alice-ctl/home"; tar -C "$ROOT/alice-ctl/home" -xzf "$ROOT/alice-backup.tgz"
+          startnode alice-ctl
+          waitfor "controle (copia completa): conecta em bob e carol" 40 "^2$" alice-ctl "$ROOT" bash -c 'rad node status 2>&1 | grep -c "✓   [↗↘]"'
+          mm "controle: rad node status" alice-ctl "$ROOT" rad node status
+          mm "controle: para o no" alice-ctl "$ROOT" rad node stop
           mkdir -p "$ROOT/alice-keyonly/home"; cp -a "$ROOT/alice/home/keys" "$ROOT/alice-keyonly/home/keys"; cp "$ROOT/alice/home/config.json" "$ROOT/alice-keyonly/home/config.json"
           startnode alice-keyonly
           mm "so a chave: rad self" alice-keyonly "$ROOT" rad self
-          sleep 6
+          for n in 1 2 3 4; do
+            sleep 8
+            echo "== so a chave, ~$((n*8))s depois de iniciar: conexoes ativas (✓) = $(as alice-keyonly "$ROOT" rad node status 2>&1 | grep -c '✓   [↗↘]')"
+          done
           mm "so a chave: rad node status (conectou em bob e carol?)" alice-keyonly "$ROOT" rad node status
-          mm "rad clone --help" alice-keyonly "$ROOT" rad clone --help
+          mm "bob: rad node status (log do lado de bob durante a tentativa)" bob "$ROOT" rad node status
+          mm "carol: rad node status (log do lado de carol)" carol "$ROOT" rad node status
+          mm "so a chave: conecta manualmente em bob" alice-keyonly "$ROOT" rad node connect "$NID_B@127.0.0.1:8777"
+          sleep 5
+          mm "so a chave: rad node status depois do connect manual" alice-keyonly "$ROOT" rad node status
           clone_retry alice-keyonly "$RID" 3
           mm "so a chave: rad clone --seed bob (se o anterior falhou)" alice-keyonly "$ROOT/alice-keyonly" bash -c '[ -d demo ] && echo "ja clonado" || rad clone "$1" --seed "$2"' _ "$RID" "$NID_B"
           mm "so a chave: delegados, patches e push de novo commit" alice-keyonly "$ROOT/alice-keyonly/demo" bash -c 'rad inspect --delegates; rad patch list --all; git checkout -q main; echo so-chave > so-chave.txt && git add so-chave.txt && git commit -q -m "commit so com a chave" && git push rad main; git ls-remote rad'
