@@ -395,7 +395,7 @@ jobs:
           mm "eve (fresca) conecta ao no adulterado" eve "$ROOT" rad node connect "$NID_A@127.0.0.1:8776"
           sleep 3
           clone_retry eve "$RID" 4
-          mm "eve: o commit forjado chegou?" eve "$ROOT" bash -c 'ls; for d in */; do (cd "$d" 2>/dev/null && git log --all --oneline | head -8 && git log --all --oneline | grep -c forged-commit); done; echo "--- storage da eve:"; ls "$RAD_HOME/storage"; for s in "$RAD_HOME"/storage/*; do git --git-dir="$s" log --all --oneline 2>&1 | grep -c forged-commit; done'
+          mm "eve: o commit forjado chegou?" eve "$ROOT/eve" bash -c 'ls; for d in */; do (cd "$d" 2>/dev/null && git log --all --oneline | head -8 && git log --all --oneline | grep -c forged-commit); done; echo "--- storage da eve:"; ls "$RAD_HOME/storage"; for s in "$RAD_HOME"/storage/*; do git --git-dir="$s" log --all --oneline 2>&1 | grep -c forged-commit; done'
           mm "eve: rad node status" eve "$ROOT" rad node status
           mm "restaurado adulterado: parar" alice-restored "$ROOT" rad node stop
           mm "dave e eve: parar" dave "$ROOT" rad node stop
