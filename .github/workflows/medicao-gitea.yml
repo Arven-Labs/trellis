@@ -81,6 +81,20 @@ jobs:
             done
             echo "NAO SUBIU"; docker logs --tail 40 "${1:-gitea}"; return 1
           }
+          # verify_ssh_key JAR TOKEN_API CHAVE_PRIVADA CHAVE_PUBLICA: fluxo web de verificar chave SSH
+          # (token de GET /user/gpg_key_token assinado com ssh-keygen -Y sign -n gitea; POST type=verify_ssh)
+          verify_ssh_key() {
+            local jar="$1" tok="$2" priv="$3" pub="$4" t fp code
+            t=$(curl -sS -H "Authorization: token $tok" "$BASE/api/v1/user/gpg_key_token")
+            printf '%s' "$t" | ssh-keygen -Y sign -n gitea -f "$priv" > "$priv.sig" 2> "$priv.err"
+            echo "ssh-keygen -Y sign rc=$? (token len=${#t}, linhas da assinatura=$(wc -l < "$priv.sig"))"
+            fp=$(ssh-keygen -lf "$pub" | awk '{print $2}')
+            code=$(curl -sS -b "$jar" -c "$jar" -o "$W/vresp.html" -D "$W/vhead.txt" -w '%{http_code}' \
+              --data-urlencode type=verify_ssh --data-urlencode title=none --data-urlencode "content=$(cat "$pub")" \
+              --data-urlencode "fingerprint=$fp" --data-urlencode "signature@$priv.sig" "$BASE/user/settings/keys")
+            echo "POST /user/settings/keys type=verify_ssh -> HTTP $code $(tr -d '\r' < "$W/vhead.txt" | grep -i '^location')"
+            sed 's/<[^>]*>//g' "$W/vresp.html" | grep -iE 'signature|verified|invalid' | head -3
+          }
           # snap: resumo estavel do estado, para comparar antes e depois do restore
           snap() {
             api "$TOK_ADM" GET '/admin/users?limit=50' >/dev/null
@@ -390,14 +404,9 @@ jobs:
           api "$TOK_ADM" GET /user/keys; jq -c '.[0]|keys' body.json
           show '[.[]|{id,title,key_type,fingerprint}]'
           sec "SSH: verificar a chave de assinatura pelo fluxo web (token da API, ssh-keygen -Y sign -n gitea, POST /user/settings/keys type=verify_ssh)"
-          TOKSIGN=$(curl -sS -H "Authorization: token $TOK_ADM" "$BASE/api/v1/user/gpg_key_token")
-          echo "token de verificacao obtido por GET /api/v1/user/gpg_key_token: len=${#TOKSIGN}"
-          printf '%s' "$TOKSIGN" | ssh-keygen -Y sign -n gitea -f k_sign > k_sign.sig 2> k_sign.err; echo "ssh-keygen -Y sign rc=$?; linhas da assinatura: $(wc -l < k_sign.sig)"
           code=$(curl -sS -c web.jar -b web.jar -o /dev/null -w '%{http_code}' --data-urlencode user_name=adm --data-urlencode "password=$PW_ADM" "$BASE/user/login")
           echo "POST /user/login (web, sem campo csrf) -> HTTP $code"
-          FPR=$(ssh-keygen -lf k_sign.pub | awk '{print $2}')
-          code=$(curl -sS -c web.jar -b web.jar -o web-resp.html -D web-head.txt -w '%{http_code}' --data-urlencode type=verify_ssh --data-urlencode "fingerprint=$FPR" --data-urlencode "signature=$(cat k_sign.sig)" "$BASE/user/settings/keys")
-          echo "POST /user/settings/keys type=verify_ssh -> HTTP $code"; tr -d '\r' < web-head.txt | grep -iE '^(HTTP|location)'
+          verify_ssh_key web.jar "$TOK_ADM" k_sign k_sign.pub
           C5=$(awk '$1=="c5-ssh-registrada"{print $2}' sig-shas.txt)
           api "$TOK_ADM" GET "/repos/adm/sig/git/commits/$C5"
           echo "c5-ssh-registrada depois de verificar a chave: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
@@ -495,6 +504,10 @@ jobs:
           KSHA=$(git -C kr rev-parse HEAD)
           api "$TOK_K" GET "/repos/keyuser/kr/git/commits/$KSHA"
           echo "commit assinado pela chave vinda do claim: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
+          sec "Mesma chave vinda do claim, agora verificada pelo fluxo web (sessao do proprio login OIDC, sem senha local)"
+          verify_ssh_key oidc4.jar "$TOK_K" k_oidc k_oidc.pub
+          api "$TOK_K" GET "/repos/keyuser/kr/git/commits/$KSHA"
+          echo "mesmo commit depois de verificar a chave: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
 
       - name: 8 Federacao, nodeinfo, cron, API, mirror, webhook, Actions, integracoes
         if: always()
@@ -557,6 +570,13 @@ jobs:
           api "$TOK_ADM" POST /repos/adm/fonte/push_mirrors-sync; echo "mensagem: $(msg)"
           sleep 8
           echo "head alvo-push:      $(git ls-remote "$BASE/adm/alvo-push.git" refs/heads/main | cut -c1-12)"
+          sec "AGit: quem contribui de fora abre PR sem fork, com push para refs/for/main (contrib, sem escrita em adm/fonte)"
+          ghttp contrib "$TOK_C" clone -q "$BASE/adm/fonte.git" c-agit 2>&1
+          git -C c-agit config user.name "Contrib Teste"; git -C c-agit config user.email contrib@example.org
+          echo agit > c-agit/agit.txt; git -C c-agit add agit.txt; git -C c-agit commit -qm "agit.txt via refs/for"
+          ghttp contrib "$TOK_C" -C c-agit push origin HEAD:refs/for/main -o topic=agit-teste -o title="PR por AGit" 2>&1 | tail -8
+          echo "exit push agit=${PIPESTATUS[0]}"
+          api "$TOK_ADM" GET '/repos/adm/fonte/pulls?state=all'; show '[.[]|{number,title,state,autor:.user.login,head:.head.label,merged}]'
           sec "Webhook na instancia A (com [security] ALLOWED_HOST_LIST=private,loopback): receptor local no host, evento push"
           B0=$(grep -c POST "$W/hook.log")
           api "$TOK_ADM" POST /repos/adm/fonte/hooks "$(jq -n --arg u "http://$GW:9000/hook" '{type:"gitea",active:true,events:["push","pull_request","issues"],config:{url:$u,content_type:"json"}}')"
@@ -598,16 +618,17 @@ jobs:
           sec "Parar a instancia A e restaurar em volume NOVO (passos da doc para Docker: data/ -> /data/gitea, repos/ -> /data/git/repositories, chown, regenerate hooks)"
           docker stop gitea >/dev/null && echo "A parada"
           docker volume create gitea-restore >/dev/null
+          note "B sobe uma vez com volume vazio (o entrypoint cria /data/git e /data/git/.ssh), para a copia da doc cair num container ja inicializado"
+          GCONT=gitea-b
+          start_gitea gitea-b gitea-restore >/dev/null
+          wait_up gitea-b && docker stop gitea-b >/dev/null && echo "B inicializada e parada"
           docker run --rm -v gitea-restore:/data -v "$W/dump:/dump:ro" --entrypoint sh "$IMG" -c '
             set -e
-            mkdir -p /data/gitea /data/git/repositories
             cp -a /dump/data/. /data/gitea/
-            [ -f /data/gitea/conf/app.ini ] || { [ -f /dump/custom/conf/app.ini ] && mkdir -p /data/gitea/conf && cp -a /dump/custom/conf/app.ini /data/gitea/conf/app.ini; } || true
             cp -a /dump/repos/. /data/git/repositories/
             chown -R git:git /data
             ls /data /data/gitea /data/git'
-          GCONT=gitea-b
-          start_gitea gitea-b gitea-restore >/dev/null
+          docker start gitea-b >/dev/null
           t0=$(date +%s); wait_up gitea-b && echo "B respondeu em $(( $(date +%s) - t0 ))s"
           GCONT=gitea-b gx admin regenerate hooks 2>&1 | tail -3
           sec "Estado depois (instancia B, volume restaurado)"
