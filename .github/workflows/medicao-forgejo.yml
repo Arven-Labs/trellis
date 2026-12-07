@@ -385,17 +385,24 @@ jobs:
           grep -oE '<form[^>]*>|<input[^>]*type="hidden"[^>]*>' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -30
           echo "--- contexto bruto de verify no HTML"
           grep -oiE '.{0,160}(verify|ssh-keygen -Y).{0,220}' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -12
-          TOK=$(grep -oE '<input[^>]*name="token"[^>]*>' "$RUNNER_TEMP/keys.html" | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
-          NS=$(sed -E 's/<[^>]+>/ /g' "$RUNNER_TEMP/keys.html" | grep -oE 'ssh-keygen -Y sign -n [a-z]+' | head -1 | awk '{print $5}')
-          FPR=$(grep -oE '<input[^>]*name="fingerprint"[^>]*>' "$RUNNER_TEMP/keys.html" | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
-          echo "token_encontrado=$([ -n "$TOK" ] && echo sim || echo NAO) namespace=$NS fingerprint=$FPR"
+          hdr "chave SSH: verificar pelo fluxo da pagina (?verify_ssh=<fingerprint>), assinando o token que o servidor mostra"
+          KFP=$(jq -r '.[0].fingerprint' "$LAST")
+          curl -sS -m 20 -b "$JA" -c "$JA" -o "$RUNNER_TEMP/keys2.html" -w "GET ?verify_ssh=...: HTTP %{http_code} bytes=%{size_download}\n" \
+            "http://localhost:3000/user/settings/keys?verify_ssh=$(jq -rn --arg f "$KFP" '$f|@uri')"
+          sed -E 's/<[^>]+>/\n/g' "$RUNNER_TEMP/keys2.html" | python3 -I -c 'import sys,html; print(html.unescape(sys.stdin.read()))' > "$RUNNER_TEMP/keys2.txt"
+          grep -n -E "ssh-keygen -Y" "$RUNNER_TEMP/keys2.txt" | sed -E "s/echo -n '[^']{8,}'/echo -n '(token)'/" | head -4
+          TOK=$(grep -oE "echo -n '[^']+'" "$RUNNER_TEMP/keys2.txt" | head -1 | sed -E "s/^echo -n '(.*)'$/\1/")
+          NS=$(grep -oE 'ssh-keygen -Y sign -n [A-Za-z0-9_-]+' "$RUNNER_TEMP/keys2.txt" | head -1 | awk '{print $5}')
+          echo "token_encontrado=$([ -n "$TOK" ] && echo sim || echo NAO) namespace=$NS"
+          grep -oE '<input[^>]*name="(type|fingerprint|signature)"[^>]*>|<textarea[^>]*name="signature"[^>]*>' "$RUNNER_TEMP/keys2.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -8
           if [ -n "$TOK" ]; then
             SIG=$(printf '%s' "$TOK" | ssh-keygen -Y sign -n "${NS:-gitea}" -f "$RUNNER_TEMP/sshk" 2>/dev/null)
             echo "assinatura gerada: $([ -n "$SIG" ] && echo sim || echo NAO)"
-            curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -w "POST verificar chave: HTTP %{http_code} -> %{redirect_url}\n" \
-              --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$FPR" --data-urlencode "token=$TOK" --data-urlencode "signature=$SIG" \
+            curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -w "POST verify_ssh: HTTP %{http_code} -> %{redirect_url}\n" \
+              --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$KFP" --data-urlencode "signature=$SIG" \
               "http://localhost:3000/user/settings/keys"
-            echo "--- o mesmo commit assinado por SSH depois de verificar a chave:"; ver "$S4"
+            req alice GET /api/v1/user/keys; j '[.[]|{id,key_type,verified}]'
+            echo "--- o mesmo commit assinado por SSH (S4) depois de verificar a chave:"; ver "$S4"
           fi
           hdr "tag anotada assinada (GPG)"
           git -C "$D" -c user.signingkey="$FP" tag -s v1 -m "release 1" 2>&1 | tail -1
@@ -491,6 +498,51 @@ jobs:
           docker exec fgA sh -c 'grep -n -A4 "^\[actions\]" /data/gitea/conf/app.ini || echo "(sem secao [actions] no app.ini gerado)"'
           req alice GET /api/v1/repos/alice/proj/actions/runs; body 200
           req adm GET /api/v1/admin/runners; body 200
+
+      - name: "07b assinatura de commits feita pelo proprio servidor (SSH)"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          S="$RUNNER_TEMP/data-fgS"; mkdir -p "$S"
+          ssh-keygen -q -t ed25519 -N '' -C instancia-teste -f "$S/signing"
+          hdr "subir S (3004), parar, acrescentar [repository.signing] ao app.ini, subir de novo"
+          start fgS 3004
+          docker stop -t 30 fgS >/dev/null
+          cat >> "$S/gitea/conf/app.ini" <<'INIEOF'
+
+          [repository.signing]
+          FORMAT = ssh
+          SIGNING_KEY = /data/signing.pub
+          SIGNING_NAME = Instancia de teste
+          SIGNING_EMAIL = noreply@localhost.invalid
+          INITIAL_COMMIT = always
+          CRUD_ACTIONS = always
+          WIKI = always
+          MERGES = always
+          INIEOF
+          grep -n -A9 '^\[repository.signing\]' "$S/gitea/conf/app.ini"
+          docker start fgS >/dev/null
+          for i in $(seq 1 30); do c=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://localhost:3004/api/healthz); [ "$c" = 200 ] && break; sleep 2; done; echo "S de volta (healthz=$c)"
+          CT=fgS dx admin user create --username alice --password "$PW" --email alice@example.invalid --must-change-password=false
+          export BASE=http://localhost:3004
+          hdr "chave publica de assinatura exposta pelo servidor"
+          req "" GET /api/v1/signing-key.gpg; body 200
+          req "" GET /api/v1/signing-key.pub; body 200
+          hdr "commit inicial (auto_init) assinado pelo servidor?"
+          req alice POST /api/v1/user/repos '{"name":"s","auto_init":true}'; j '{full_name}'
+          req alice GET '/api/v1/repos/alice/s/commits?limit=3&stat=false&verification=true&files=false'
+          j '[.[]|{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified,reason:.commit.verification.reason,signer:.commit.verification.signer.email,committer:.commit.committer.email}]'
+          hdr "commit criado pela API de conteudo (CRUD) e merge de PR"
+          req alice POST /api/v1/repos/alice/s/contents/novo.txt "{\"content\":\"$(printf 'ola' | base64 -w0)\",\"message\":\"crud via API\",\"new_branch\":\"b1\"}"; j '{commit:{sha:.commit.sha[0:8],verified:.commit.verification.verified,reason:.commit.verification.reason}}'
+          req alice POST /api/v1/repos/alice/s/pulls '{"title":"pr s","head":"b1","base":"main"}'; j '{number}'
+          sleep 4
+          req alice POST /api/v1/repos/alice/s/pulls/1/merge '{"Do":"merge"}'; body 200
+          req alice GET '/api/v1/repos/alice/s/commits?limit=4&stat=false&verification=true&files=false'
+          j '[.[]|{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified,reason:.commit.verification.reason}]'
+          echo "--- o que o git local diz da assinatura do ultimo commit (clone anonimo, ssh-keygen allowed_signers com a chave da instancia)"
+          git clone -q http://localhost:3004/alice/s.git "$RUNNER_TEMP/w/s" 2>&1 | tail -1
+          echo "instancia $(cut -d' ' -f1,2 "$S/signing.pub")" > "$RUNNER_TEMP/allowed"
+          git -C "$RUNNER_TEMP/w/s" -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed" log -4 --format='%h %G? %GS | %s' 2>&1
 
       - name: "08 federacao (ForgeFed/ActivityPub)"
         timeout-minutes: 10
