@@ -1,0 +1,678 @@
+name: Medicao Gitea (descartavel, NAO MESCLAR)
+
+# Workflow de medicao da pesquisa project/pesquisa/gitea.md. Vive so na branch
+# mut/medicao-gitea; nunca entra na main. Sobe a imagem oficial do Gitea num
+# container, exerce a API e a CLI e imprime o resultado no log. Senhas e tokens
+# sao gerados no proprio job (openssl) e mascarados; nenhum dado pessoal.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash {0}
+    steps:
+      - name: 0 Ambiente, imagem e subida
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          mkdir -p "$RUNNER_TEMP/m" && cd "$RUNNER_TEMP/m"
+          cat > lib.sh <<'EOF'
+          export W="$RUNNER_TEMP/m" BASE="http://localhost:3000"
+          export IMG="gitea/gitea:28.4.0" OIDC_IMG="ghcr.io/navikt/mock-oauth2-server:7.0.2"
+          [ -f "$W/env.sh" ] && . "$W/env.sh"
+          for v in PW_ADM PW_C PW_R TOK_ADM TOK_C TOK_R TOK_RO OIDC_SECRET; do
+            [ -n "${!v:-}" ] && echo "::add-mask::${!v}"
+          done
+          export GIT_TERMINAL_PROMPT=0
+          sec() { printf '\n=== %s ===\n' "$*"; }
+          note() { printf '# %s\n' "$*"; }
+          set_env() { echo "export $1='$2'" >> "$W/env.sh"; }
+          # api TOKEN METODO CAMINHO [JSON]: imprime o codigo HTTP e deixa o corpo em $W/body.json
+          # TOKEN "-" = anonimo
+          api() {
+            local tok="$1" m="$2" p="$3" d="${4:-}" code
+            local -a h=()
+            [ "$tok" != "-" ] && h+=(-H "Authorization: token $tok")
+            if [ -n "$d" ]; then
+              code=$(curl -sS -o "$W/body.json" -w '%{http_code}' -X "$m" "${h[@]}" -H 'Content-Type: application/json' -d "$d" "$BASE/api/v1$p")
+            else
+              code=$(curl -sS -o "$W/body.json" -w '%{http_code}' -X "$m" "${h[@]}" "$BASE/api/v1$p")
+            fi
+            echo "\$ $m /api/v1$p -> HTTP $code"
+          }
+          show() { jq -c "$1" "$W/body.json" 2>/dev/null || head -c 400 "$W/body.json"; }
+          msg() { jq -r '.message // empty' "$W/body.json" 2>/dev/null; }
+          # gx: CLI do Gitea dentro do container (GCONT, padrao gitea)
+          gx() { docker exec -u git "${GCONT:-gitea}" /usr/local/bin/gitea -c /data/gitea/conf/app.ini "$@"; }
+          # ghttp USUARIO SENHA_OU_TOKEN ARGS_DO_GIT...
+          ghttp() {
+            local u="$1" p="$2" h
+            shift 2
+            h=$(printf '%s:%s' "$u" "$p" | base64 -w0)
+            echo "::add-mask::$h"
+            git -c "http.extraHeader=Authorization: Basic $h" "$@"
+          }
+          start_gitea() {
+            docker run -d --name "$1" --network gnet -p 3000:3000 -p 2222:22 -v "$2:/data" \
+              -e GITEA__security__INSTALL_LOCK=true \
+              -e GITEA__database__DB_TYPE=sqlite3 \
+              -e GITEA__server__DOMAIN=localhost \
+              -e GITEA__server__ROOT_URL=http://localhost:3000/ \
+              -e GITEA__server__SSH_DOMAIN=localhost \
+              -e GITEA__server__SSH_PORT=2222 \
+              -e GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION=true \
+              -e GITEA__oauth2_client__USERNAME=preferred_username \
+              -e GITEA__migrations__ALLOWED_HOST_LIST=private,loopback \
+              -e GITEA__security__ALLOWED_HOST_LIST=private,loopback \
+              "$IMG"
+          }
+          wait_up() {
+            local i
+            for i in $(seq 1 90); do
+              curl -fsS -o /dev/null "$BASE/api/healthz" && return 0
+              sleep 2
+            done
+            echo "NAO SUBIU"; docker logs --tail 40 "${1:-gitea}"; return 1
+          }
+          # verify_ssh_key JAR TOKEN_API CHAVE_PRIVADA CHAVE_PUBLICA: fluxo web de verificar chave SSH
+          # (token de GET /user/gpg_key_token assinado com ssh-keygen -Y sign -n gitea; POST type=verify_ssh)
+          verify_ssh_key() {
+            local jar="$1" tok="$2" priv="$3" pub="$4" t fp code
+            t=$(curl -sS -H "Authorization: token $tok" "$BASE/api/v1/user/gpg_key_token")
+            printf '%s' "$t" | ssh-keygen -Y sign -n gitea -f "$priv" > "$priv.sig" 2> "$priv.err"
+            echo "ssh-keygen -Y sign rc=$? (token len=${#t}, linhas da assinatura=$(wc -l < "$priv.sig"))"
+            fp=$(ssh-keygen -lf "$pub" | awk '{print $2}')
+            code=$(curl -sS -b "$jar" -c "$jar" -o "$W/vresp.html" -D "$W/vhead.txt" -w '%{http_code}' \
+              --data-urlencode type=verify_ssh --data-urlencode title=none --data-urlencode "content=$(cat "$pub")" \
+              --data-urlencode "fingerprint=$fp" --data-urlencode "signature@$priv.sig" "$BASE/user/settings/keys")
+            echo "POST /user/settings/keys type=verify_ssh -> HTTP $code $(tr -d '\r' < "$W/vhead.txt" | grep -i '^location')"
+            sed 's/<[^>]*>//g' "$W/vresp.html" | grep -iE 'signature|verified|invalid' | head -3
+          }
+          # snap: resumo estavel do estado, para comparar antes e depois do restore
+          snap() {
+            api "$TOK_ADM" GET '/admin/users?limit=50' >/dev/null
+            echo "usuarios: $(jq -r '[.[].login]|sort|join(",")' "$W/body.json")"
+            api "$TOK_ADM" GET '/repos/search?limit=50' >/dev/null
+            echo "repos: $(jq -r '[.data[].full_name]|sort|join(",")' "$W/body.json")"
+            api "$TOK_ADM" GET '/repos/adm/demo/issues?state=all&type=issues&limit=50' >/dev/null
+            echo "issues demo: $(jq -c '[.[]|[.number,.title,.state,(.labels|length),(.comments)]]|sort' "$W/body.json")"
+            api "$TOK_ADM" GET '/repos/adm/demo/pulls?state=all&limit=50' >/dev/null
+            echo "pulls demo: $(jq -c '[.[]|[.number,.title,.state,.merged]]|sort' "$W/body.json")"
+            api "$TOK_ADM" GET '/orgs/acme/teams' >/dev/null
+            echo "times acme: $(jq -c '[.[]|[.name,.permission]]|sort' "$W/body.json")"
+            echo "heads demo: $(git ls-remote "$BASE/adm/demo.git" | awk '{print $1" "$2}' | sort | tr '\n' ';')"
+            echo "heads fonte: $(git ls-remote "$BASE/adm/fonte.git" | awk '{print $1" "$2}' | sort | tr '\n' ';')"
+            echo "heads sig: $(git ls-remote "$BASE/adm/sig.git" | awk '{print $1" "$2}' | sort | tr '\n' ';')"
+            if [ -f "$W/sig-shas.txt" ]; then
+              while read -r name sha; do
+                api "$TOK_ADM" GET "/repos/adm/sig/git/commits/$sha" >/dev/null
+                echo "verif $name: $(jq -c '.commit.verification|{verified,reason}' "$W/body.json")"
+              done < "$W/sig-shas.txt"
+            fi
+          }
+          EOF
+          . ./lib.sh
+          sec "Ambiente"
+          date -u
+          echo "runner: ${ImageOS:-?} ${ImageVersion:-?}"
+          git --version; gpg --version | head -1; ssh -V 2>&1; jq --version; docker --version; unzip -v | head -1
+          PW_ADM=$(openssl rand -hex 12); PW_C=$(openssl rand -hex 12); PW_R=$(openssl rand -hex 12); OIDC_SECRET=$(openssl rand -hex 16)
+          for v in PW_ADM PW_C PW_R OIDC_SECRET; do echo "::add-mask::${!v}"; set_env "$v" "${!v}"; done
+          echo "127.0.0.1 oidc" | sudo tee -a /etc/hosts >/dev/null
+          docker network create gnet >/dev/null && echo "rede gnet criada"
+          sec "Imagem"
+          docker pull "$IMG" 2>&1 | tail -4
+          docker image inspect "$IMG" --format 'id={{.Id}} repodigests={{.RepoDigests}} size_bytes={{.Size}} created={{.Created}}'
+          docker run --rm --entrypoint /usr/local/bin/gitea "$IMG" --version
+          docker run --rm --entrypoint sh "$IMG" -c 'head -2 /etc/os-release; ls /usr/local/bin; command -v git unzip sqlite3 ssh sshd'
+          sec "Subir Gitea (DB sqlite3, config so por variaveis de ambiente)"
+          docker volume create gitea-data >/dev/null
+          t0=$(date +%s)
+          start_gitea gitea gitea-data
+          wait_up gitea && echo "ate responder /api/healthz: $(( $(date +%s) - t0 ))s"
+          curl -sS "$BASE/api/healthz"; echo
+          api - GET /version; show '.'
+          docker logs gitea 2>&1 | tail -5
+          docker stats --no-stream --format 'ocioso: mem={{.MemUsage}} cpu={{.CPUPerc}}' gitea
+          sec "app.ini gerado (so chaves seguras, sem segredos)"
+          docker exec gitea sh -c "grep -E '^\[|^(INSTALL_LOCK|DB_TYPE|ROOT_URL|OFFLINE_MODE|SSH_PORT|DISABLE_REGISTRATION|ENABLED|RUN_USER|APP_DATA_PATH|ENABLE_FEDERATED_AVATAR|DISABLE_GRAVATAR|ALLOWED_HOST_LIST)[ =]' /data/gitea/conf/app.ini"
+      - name: 1 Usuarios, tokens e cadastro aberto
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Usuarios por CLI (adm admin, reviewer comum)"
+          gx admin user create --admin --username adm --email adm@example.org --password "$PW_ADM" --must-change-password=false
+          gx admin user create --username reviewer --email reviewer@example.org --password "$PW_R" --must-change-password=false
+          sec "Tokens por CLI"
+          TOK_ADM=$(gx admin user generate-access-token --username adm --token-name ci --scopes all | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_ADM"; set_env TOK_ADM "$TOK_ADM"
+          TOK_R=$(gx admin user generate-access-token --username reviewer --token-name ci --scopes all | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_R"; set_env TOK_R "$TOK_R"
+          TOK_RO=$(gx admin user generate-access-token --username adm --token-name leitura --scopes read:repository | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_RO"; set_env TOK_RO "$TOK_RO"
+          echo "tamanhos dos tokens: adm=${#TOK_ADM} reviewer=${#TOK_R} adm_leitura=${#TOK_RO}"
+          api "$TOK_ADM" GET /user; show '{login,is_admin,email,active}'
+          sec "Cadastro aberto: um desconhecido se registra pelo formulario web (sem admin)"
+          curl -sS -c su.jar -b su.jar -o su.html -w 'GET /user/sign_up -> HTTP %{http_code}\n' "$BASE/user/sign_up"
+          CSRF=$(grep -o 'name="_csrf"[^>]*value="[^"]*"' su.html | head -1 | sed 's/.*value="//; s/"$//')
+          [ -z "$CSRF" ] && CSRF=$(grep -o '<meta name="_csrf" content="[^"]*"' su.html | head -1 | sed 's/.*content="//; s/"$//')
+          echo "csrf extraido: len=${#CSRF}"
+          curl -sS -c su.jar -b su.jar -o su-resp.html -D su-head.txt -w 'POST /user/sign_up -> HTTP %{http_code}\n' \
+            --data-urlencode "_csrf=$CSRF" --data-urlencode user_name=contrib --data-urlencode email=contrib@example.org \
+            --data-urlencode "password=$PW_C" --data-urlencode "retype=$PW_C" "$BASE/user/sign_up"
+          tr -d '\r' < su-head.txt | grep -iE '^(HTTP|location)' | sed 's/^/  /'
+          api - GET /users/contrib; show '{login,email,active,is_admin}'
+          if [ "$(jq -r .login body.json)" != "contrib" ]; then
+            note "FALLBACK: cadastro web nao criou o usuario; criando por CLI"
+            gx admin user create --username contrib --email contrib@example.org --password "$PW_C" --must-change-password=false
+          fi
+          sec "Token do contrib criado com a propria senha (basic auth), sem admin"
+          code=$(curl -sS -o tokresp.json -w '%{http_code}' -u "contrib:$PW_C" -H 'Content-Type: application/json' \
+            -d '{"name":"ci","scopes":["all"]}' "$BASE/api/v1/users/contrib/tokens")
+          echo "POST /api/v1/users/contrib/tokens (basic auth) -> HTTP $code"
+          TOK_C=$(jq -r '.sha1 // .token // empty' tokresp.json)
+          echo "::add-mask::$TOK_C"; set_env TOK_C "$TOK_C"
+          jq -c 'del(.sha1,.token)' tokresp.json
+          api "$TOK_C" GET /user; show '{login,is_admin}'
+
+      - name: 2 Criar e clonar repositorio (HTTP anonimo, HTTP autenticado, SSH, privado)
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Criar repositorio publico demo (API) e privado secret"
+          api "$TOK_ADM" POST /user/repos '{"name":"demo","auto_init":true,"default_branch":"main","readme":"Default","private":false}'
+          show '{full_name,default_branch,private,empty,clone_url,ssh_url}'
+          api "$TOK_ADM" POST /user/repos '{"name":"secret","auto_init":true,"default_branch":"main","private":true}'
+          show '{full_name,private}'
+          sec "Clone HTTP autenticado e push"
+          ghttp adm "$TOK_ADM" clone "$BASE/adm/demo.git" demo 2>&1
+          git -C demo config user.name "Adm Teste"; git -C demo config user.email adm@example.org
+          git -C demo log --oneline
+          echo "ola" > demo/a.txt; git -C demo add a.txt; git -C demo commit -qm "a.txt"
+          ghttp adm "$TOK_ADM" -C demo push origin main 2>&1
+          echo "exit push=$?"
+          sec "Clone anonimo do publico e do privado"
+          git clone "$BASE/adm/demo.git" demo-anon 2>&1; echo "exit clone publico anonimo=$?"
+          git -C demo-anon log --oneline | head -3
+          git clone "$BASE/adm/secret.git" secret-anon 2>&1; echo "exit clone privado anonimo=$?"
+          api - GET /repos/adm/secret; echo "mensagem: $(msg)"
+          api - GET /repos/adm/demo; show '{full_name,private}'
+          sec "SSH: gerar chave, registrar via API, clonar por ssh://git@localhost:2222"
+          ssh-keygen -q -t ed25519 -N '' -C 'adm-auth' -f k_auth
+          api "$TOK_ADM" POST /user/keys "$(jq -n --arg k "$(cat k_auth.pub)" '{title:"auth",key:$k}')"
+          show '{id,title,fingerprint,key_type,read_only}'
+          ssh-keyscan -p 2222 localhost 2>/dev/null | ssh-keygen -lf - 2>&1 | sed 's/^/host key do servidor: /'
+          GIT_SSH_COMMAND="ssh -i $W/k_auth -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null" \
+            git clone ssh://git@localhost:2222/adm/demo.git demo-ssh 2>&1
+          echo "exit clone ssh=$?"
+          git -C demo-ssh log --oneline | head -3
+          sec "Paginas e metadados do repositorio via API"
+          api - GET /repos/adm/demo; show '{allow_merge_commits,allow_rebase,allow_rebase_explicit,allow_squash_merge,allow_fast_forward_only_merge,has_issues,has_pull_requests,has_wiki,has_actions,has_packages,has_releases,internal_tracker:(.internal_tracker|keys)}'
+
+      - name: 3 PR de quem contribui de fora (fork), revisao e merge
+        if: always()
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "contrib tenta dar push direto no repo do adm (sem permissao)"
+          ghttp contrib "$TOK_C" clone -q "$BASE/adm/demo.git" c-direct 2>&1
+          git -C c-direct config user.name "Contrib Teste"; git -C c-direct config user.email contrib@example.org
+          echo x > c-direct/x.txt; git -C c-direct add x.txt; git -C c-direct commit -qm "tentativa direta"
+          ghttp contrib "$TOK_C" -C c-direct push origin HEAD:main 2>&1 | tail -6
+          echo "exit push direto=${PIPESTATUS[0]}"
+          sec "contrib faz fork pela API"
+          api "$TOK_C" POST /repos/adm/demo/forks '{}'; show '{full_name,fork,parent:.parent.full_name}'
+          for i in $(seq 1 20); do
+            api "$TOK_C" GET /repos/contrib/demo >/dev/null
+            [ "$(jq -r .full_name body.json)" = "contrib/demo" ] && break; sleep 1
+          done
+          echo "fork visivel apos ${i}s"; show '{full_name,fork,empty}'
+          ghttp contrib "$TOK_C" clone -q "$BASE/contrib/demo.git" c-fork 2>&1
+          git -C c-fork config user.name "Contrib Teste"; git -C c-fork config user.email contrib@example.org
+          git -C c-fork checkout -q -b melhora-readme
+          echo "linha nova do contrib" >> c-fork/README.md; git -C c-fork commit -qam "README: linha nova"
+          ghttp contrib "$TOK_C" -C c-fork push origin melhora-readme 2>&1 | tail -4
+          sec "contrib abre o PR (head contrib:melhora-readme -> adm/demo:main)"
+          api "$TOK_C" POST /repos/adm/demo/pulls '{"title":"README: linha nova","head":"contrib:melhora-readme","base":"main","body":"PR de teste"}'
+          show '{number,state,mergeable,merged,autor:.user.login,head:.head.label,base:.base.label,allow_maintainer_edit}'
+          sec "Diff e arquivos do PR"
+          curl -sS -H "Authorization: token $TOK_ADM" "$BASE/api/v1/repos/adm/demo/pulls/1.diff" | head -12
+          api "$TOK_ADM" GET /repos/adm/demo/pulls/1/files; show '[.[]|{filename,status,additions,deletions}]'
+          sec "Revisao: reviewer (sem acesso de escrita) aprova; dono comenta em linha e aprova"
+          api "$TOK_R" POST /repos/adm/demo/pulls/1/reviews '{"event":"APPROVED","body":"ok do reviewer"}'; show '{state,official,user:.user.login}'
+          api "$TOK_ADM" POST /repos/adm/demo/pulls/1/reviews '{"event":"COMMENT","body":"revisao do dono","comments":[{"path":"README.md","body":"comentario na linha","new_position":1}]}'
+          show '{state,official,comments_count}'
+          api "$TOK_ADM" POST /repos/adm/demo/pulls/1/reviews '{"event":"APPROVED","body":"aprovado"}'; show '{state,official}'
+          api "$TOK_ADM" GET /repos/adm/demo/pulls/1/reviews; show '[.[]|{user:.user.login,state,official,body}]'
+          sec "Merge (squash) pelo dono"
+          api "$TOK_ADM" POST /repos/adm/demo/pulls/1/merge '{"Do":"squash"}'; echo "mensagem: $(msg)"
+          api "$TOK_ADM" GET /repos/adm/demo/pulls/1; show '{state,merged,merged_by:.merged_by.login,merge_commit_sha}'
+          api "$TOK_ADM" GET '/repos/adm/demo/commits?sha=main&limit=3'; show '[.[]|{sha:.sha[0:7],msg:(.commit.message|split("\n")[0]),autor:.commit.author.email}]'
+          sec "Mesclar PR tem efeito no fork? Branch do fork segue existindo"
+          api "$TOK_C" GET /repos/contrib/demo/branches; show '[.[].name]'
+
+      - name: 4 Issues
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Rotulo e marco (dono)"
+          api "$TOK_ADM" POST /repos/adm/demo/labels '{"name":"bug","color":"#ee0701"}'; show '{id,name}'
+          LBL=$(jq -r .id body.json)
+          api "$TOK_ADM" POST /repos/adm/demo/milestones '{"title":"v0.1"}'; show '{id,title,state}'
+          MS=$(jq -r .id body.json)
+          sec "contrib (sem escrita) abre issue ja pedindo o rotulo"
+          api "$TOK_C" POST /repos/adm/demo/issues "$(jq -n --argjson l "[$LBL]" '{title:"Falha ao clonar",body:"descricao #1",labels:$l}')"
+          show '{number,title,state,autor:.user.login,labels:[.labels[].name]}'
+          sec "contrib comenta; dono rotula, atribui, marca marco"
+          api "$TOK_C" POST /repos/adm/demo/issues/2/comments '{"body":"mais detalhes"}'; show '{id,user:.user.login}'
+          api "$TOK_ADM" POST /repos/adm/demo/issues/2/labels "$(jq -n --argjson l "[$LBL]" '{labels:$l}')"; show '[.[].name]'
+          api "$TOK_ADM" PATCH /repos/adm/demo/issues/2 "$(jq -n --argjson m "$MS" '{assignees:["adm"],milestone:$m}')"; show '{number,assignees:[.assignees[].login],milestone:.milestone.title}'
+          sec "autor (contrib) fecha a propria issue; dono reabre"
+          api "$TOK_C" PATCH /repos/adm/demo/issues/2 '{"state":"closed"}'; show '{state}'
+          api "$TOK_ADM" PATCH /repos/adm/demo/issues/2 '{"state":"open"}'; show '{state}'
+          sec "Listagens e busca"
+          api "$TOK_ADM" GET '/repos/adm/demo/issues?state=all&type=issues&labels=bug'; show '[.[]|{number,state,labels:[.labels[].name]}]'
+          api "$TOK_ADM" GET '/repos/issues/search?q=clonar&type=issues'; show '[.[]|{number,title,repo:.repository.full_name}]'
+          api "$TOK_ADM" GET /repos/adm/demo/issues/2/timeline; show '[.[]|.type]'
+          note "PR e issue dividem a numeracao: o PR foi #1 e a issue #2"
+
+      - name: 5 Permissoes, organizacao, protecao de branch, escopo de token, identidades
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Colaborador com leitura tenta push em branch"
+          api "$TOK_ADM" PUT /repos/adm/demo/collaborators/reviewer '{"permission":"read"}'
+          api "$TOK_ADM" GET /repos/adm/demo/collaborators/reviewer/permission; show '{permission,role_name}'
+          ghttp reviewer "$TOK_R" clone -q "$BASE/adm/demo.git" r-clone 2>&1
+          git -C r-clone config user.name Reviewer; git -C r-clone config user.email reviewer@example.org
+          git -C r-clone checkout -q -b rev-branch
+          echo r > r-clone/r.txt; git -C r-clone add r.txt; git -C r-clone commit -qm "r.txt"
+          ghttp reviewer "$TOK_R" -C r-clone push origin rev-branch 2>&1 | tail -4
+          echo "exit push com leitura=${PIPESTATUS[0]}"
+          sec "Mesmo colaborador com escrita"
+          api "$TOK_ADM" PUT /repos/adm/demo/collaborators/reviewer '{"permission":"write"}'
+          api "$TOK_ADM" GET /repos/adm/demo/collaborators/reviewer/permission; show '{permission,role_name}'
+          ghttp reviewer "$TOK_R" -C r-clone push origin rev-branch 2>&1 | tail -4
+          echo "exit push com escrita=${PIPESTATUS[0]}"
+          sec "Protecao de branch em main (1 aprovacao, sem push direto)"
+          api "$TOK_ADM" POST /repos/adm/demo/branch_protections '{"branch_name":"main","enable_push":false,"required_approvals":1,"block_on_rejected_reviews":true,"dismiss_stale_approvals":true}'
+          show '{branch_name,enable_push,required_approvals,require_signed_commits,block_on_rejected_reviews}'
+          ghttp reviewer "$TOK_R" -C r-clone push origin rev-branch:main 2>&1 | tail -5
+          echo "exit push direto em main protegida (reviewer, escrita)=${PIPESTATUS[0]}"
+          api "$TOK_R" POST /repos/adm/demo/pulls '{"title":"r.txt","head":"rev-branch","base":"main"}'; show '{number,state,mergeable}'
+          PRN=$(jq -r .number body.json)
+          api "$TOK_R" POST "/repos/adm/demo/pulls/$PRN/merge" '{"Do":"merge"}'; echo "mensagem: $(msg)"
+          api "$TOK_ADM" POST "/repos/adm/demo/pulls/$PRN/reviews" '{"event":"APPROVED"}'; show '{state,official}'
+          api "$TOK_R" POST "/repos/adm/demo/pulls/$PRN/merge" '{"Do":"merge"}'; echo "mensagem: $(msg)"
+          api "$TOK_R" GET "/repos/adm/demo/pulls/$PRN"; show '{state,merged}'
+          sec "Escopo de token: leitura so de repositorio"
+          api "$TOK_RO" GET /repos/adm/secret; show '{full_name,private}'
+          api "$TOK_RO" POST /user/repos '{"name":"nao-deveria"}'; echo "mensagem: $(msg)"
+          sec "Organizacao, time com permissao de escrita"
+          api "$TOK_ADM" POST /orgs '{"username":"acme","visibility":"private"}'; show '{username,visibility}'
+          api "$TOK_ADM" POST /orgs/acme/teams '{"name":"devs","permission":"write","includes_all_repositories":true,"units":["repo.code","repo.issues","repo.pulls"]}'
+          show '{id,name,permission,includes_all_repositories,units}'
+          TID=$(jq -r .id body.json)
+          api "$TOK_ADM" PUT "/teams/$TID/members/contrib"; echo "mensagem: $(msg)"
+          api "$TOK_ADM" POST /orgs/acme/repos '{"name":"r1","private":true,"auto_init":true}'; show '{full_name,private}'
+          api "$TOK_ADM" GET /repos/acme/r1/collaborators/contrib/permission; show '{permission}'
+          api "$TOK_C" GET /repos/acme/r1; show '{full_name,permissions}'
+          api "$TOK_R" GET /repos/acme/r1; echo "reviewer (fora do time) em acme/r1: $(msg)"
+          sec "Identidades (admin API): campos expostos por usuario"
+          api "$TOK_ADM" GET '/admin/users?limit=50'
+          show '[.[]|{login,is_admin,active,restricted,prohibit_login,login_name,source_id}]'
+          jq -c '.[0]|keys' body.json
+
+      - name: 6 Assinaturas de commit e tag (GPG e SSH) e verificacao
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Chaves de teste: GPG ed25519 (registrada), GPG 2 (nao registrada), SSH de assinatura (registrada)"
+          export GNUPGHOME="$W/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Adm Teste <adm@example.org>' ed25519 sign never 2>&1 | tail -1
+          FP1=$(gpg --list-keys --with-colons | awk -F: '/^fpr:/{print $10; exit}')
+          GNUPGHOME2="$W/gnupg2"; mkdir -m 700 "$GNUPGHOME2"
+          GNUPGHOME="$GNUPGHOME2" gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'Adm Teste <adm@example.org>' ed25519 sign never 2>&1 | tail -1
+          FP2=$(GNUPGHOME="$GNUPGHOME2" gpg --list-keys --with-colons | awk -F: '/^fpr:/{print $10; exit}')
+          echo "fp1=${FP1:0:16}... fp2=${FP2:0:16}... (distintas: $([ "$FP1" != "$FP2" ] && echo sim || echo NAO))"
+          ssh-keygen -q -t ed25519 -N '' -C 'adm-sign' -f k_sign
+          sec "Registrar chaves de verificacao no Gitea (API)"
+          api "$TOK_ADM" POST /user/gpg_keys "$(jq -n --arg k "$(gpg --armor --export "$FP1")" '{armored_public_key:$k}')"
+          show '{key_id,can_sign,can_certify,verified,emails,subkeys:(.subkeys|length)}'
+          api "$TOK_ADM" POST /user/keys "$(jq -n --arg k "$(cat k_sign.pub)" '{title:"sign",key:$k}')"; show '{id,title,fingerprint}'
+          sec "Repositorio sig e cinco commits (nome sha)"
+          api "$TOK_ADM" POST /user/repos '{"name":"sig","auto_init":true,"default_branch":"main"}'; show '{full_name}'
+          ghttp adm "$TOK_ADM" clone -q "$BASE/adm/sig.git" sig 2>&1
+          git -C sig config user.name "Adm Teste"; git -C sig config user.email adm@example.org
+          : > sig-shas.txt
+          mk() { # nome arquivo; resto = opcoes do git commit
+            local n="$1"; shift
+            echo "$n" > "sig/$n.txt"; git -C sig add "$n.txt"
+            git -C sig "$@" -m "$n" 2>&1 | tail -1
+            echo "$n $(git -C sig rev-parse HEAD)" >> sig-shas.txt
+          }
+          mk c1-sem-assinatura commit -q
+          mk c2-gpg-registrada -c user.signingkey="$FP1" commit -q -S
+          GNUPGHOME="$GNUPGHOME2" mk c3-gpg-nao-registrada -c user.signingkey="$FP2" commit -q -S
+          mk c4-gpg-email-diferente -c user.signingkey="$FP1" -c user.email=outro@example.org commit -q -S
+          mk c5-ssh-registrada -c gpg.format=ssh -c user.signingkey="$W/k_sign" commit -q -S
+          git -C sig log --format='%h %G? %s'
+          ghttp adm "$TOK_ADM" -C sig push origin main 2>&1 | tail -3
+          sec "Verificacao no servidor (GET /repos/adm/sig/git/commits/<sha>)"
+          while read -r name sha; do
+            api "$TOK_ADM" GET "/repos/adm/sig/git/commits/$sha" >/dev/null
+            echo "$name: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
+          done < sig-shas.txt
+          jq -c '.commit.verification|keys' body.json
+          sec "Tags: anotada assinada (GPG) e anotada sem assinatura"
+          git -C sig -c user.signingkey="$FP1" tag -s v1-assinada -m "release assinada" 2>&1 | tail -1
+          git -C sig tag -a v0-sem-assinatura -m "sem assinatura"
+          ghttp adm "$TOK_ADM" -C sig push origin v1-assinada v0-sem-assinatura 2>&1 | tail -3
+          for t in v1-assinada v0-sem-assinatura; do
+            api "$TOK_ADM" GET "/repos/adm/sig/git/tags/$(git -C sig rev-parse "$t")" >/dev/null
+            echo "tag $t (aponta para c5): $(jq -c '{tag,verification:(.verification|{verified,reason})}' body.json)"
+          done
+          note "premissa a testar: o campo verification de GET /git/tags/{sha} descreve o COMMIT apontado, nao a assinatura da tag"
+          C2=$(awk '$1=="c2-gpg-registrada"{print $2}' sig-shas.txt)
+          git -C sig tag -a v2-sem-assinatura-em-c2 "$C2" -m "tag sem assinatura apontando para c2 (commit verificado)"
+          GNUPGHOME="$GNUPGHOME2" git -C sig -c user.signingkey="$FP2" tag -s v3-assinada-por-chave-nao-registrada "$C2" -m "tag assinada por chave que o Gitea nao conhece, apontando para c2"
+          ghttp adm "$TOK_ADM" -C sig push origin v2-sem-assinatura-em-c2 v3-assinada-por-chave-nao-registrada 2>&1 | tail -3
+          for t in v2-sem-assinatura-em-c2 v3-assinada-por-chave-nao-registrada; do
+            api "$TOK_ADM" GET "/repos/adm/sig/git/tags/$(git -C sig rev-parse "$t")" >/dev/null
+            echo "tag $t (aponta para c2): $(jq -c '{tag,verification:(.verification|{verified,reason})}' body.json)"
+          done
+          api "$TOK_ADM" GET /repos/adm/sig/tags; show '[.[]|{name,keys:(keys)}]|.[0:2]'
+          sec "SSH: a chave registrada pela API conta como verificada? (le a lista de chaves)"
+          api "$TOK_ADM" GET /user/keys; jq -c '.[0]|keys' body.json
+          show '[.[]|{id,title,key_type,fingerprint}]'
+          sec "SSH: verificar a chave de assinatura pelo fluxo web (token da API, ssh-keygen -Y sign -n gitea, POST /user/settings/keys type=verify_ssh)"
+          code=$(curl -sS -c web.jar -b web.jar -o /dev/null -w '%{http_code}' --data-urlencode user_name=adm --data-urlencode "password=$PW_ADM" "$BASE/user/login")
+          echo "POST /user/login (web, sem campo csrf) -> HTTP $code"
+          verify_ssh_key web.jar "$TOK_ADM" k_sign k_sign.pub
+          C5=$(awk '$1=="c5-ssh-registrada"{print $2}' sig-shas.txt)
+          api "$TOK_ADM" GET "/repos/adm/sig/git/commits/$C5"
+          echo "c5-ssh-registrada depois de verificar a chave: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
+          sec "Branch protegida exigindo commits assinados"
+          api "$TOK_ADM" POST /repos/adm/sig/branches '{"new_branch_name":"so-assinados","old_branch_name":"main"}'; show '{name}'
+          api "$TOK_ADM" POST /repos/adm/sig/branch_protections '{"branch_name":"so-assinados","enable_push":true,"require_signed_commits":true}'
+          show '{branch_name,enable_push,require_signed_commits}'
+          git -C sig fetch -q origin; git -C sig checkout -q -b so-assinados origin/so-assinados
+          echo u > sig/u.txt; git -C sig add u.txt; git -C sig commit -q -m "sem assinatura em branch protegida"
+          ghttp adm "$TOK_ADM" -C sig push origin so-assinados 2>&1 | tail -5
+          echo "exit push sem assinatura=${PIPESTATUS[0]}"
+          git -C sig reset -q --hard origin/so-assinados
+          echo s > sig/s.txt; git -C sig add s.txt; git -C sig -c user.signingkey="$FP1" commit -q -S -m "assinado em branch protegida"
+          ghttp adm "$TOK_ADM" -C sig push origin so-assinados 2>&1 | tail -3
+          echo "exit push assinado=${PIPESTATUS[0]}"
+          git -C sig checkout -q main
+          sec "Assinatura feita pelo proprio servidor (merge/squash pela web ou API)"
+          api "$TOK_ADM" GET '/repos/adm/demo/commits?sha=main&limit=3'
+          show '[.[]|{sha:.sha[0:7],msg:(.commit.message|split("\n")[0]),verified:.commit.verification.verified,reason:.commit.verification.reason}]'
+          for p in /repos/adm/sig/signing-key.gpg /settings/api; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/api/v1$p"); echo "GET /api/v1$p -> HTTP $code"
+          done
+          for p in /signing-key.gpg /signing-key.pub /repos/adm/sig/signing-key.pub; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE/api/v1$p"); echo "GET /api/v1$p -> HTTP $code"
+          done
+
+      - name: 7 Login por OIDC (provedor OIDC de teste na rede do container)
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Provedor OIDC de teste ($OIDC_IMG), alcancavel como http://oidc:8080 pelo Gitea e pelo runner"
+          docker run -d --name oidc --network gnet -p 8080:8080 "$OIDC_IMG" >/dev/null
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://oidc:8080/default/.well-known/openid-configuration && break; sleep 2; done
+          curl -sS http://oidc:8080/default/.well-known/openid-configuration | jq -c '{issuer,authorization_endpoint,token_endpoint,userinfo_endpoint,jwks_uri}'
+          sec "CLI: opcoes de add-oauth desta versao"
+          gx admin auth add-oauth --help 2>&1 | head -50
+          sec "Cadastrar a fonte de autenticacao OpenID Connect"
+          gx admin auth add-oauth --name mock --provider openidConnect --key gitea-client --secret "$OIDC_SECRET" \
+            --auto-discover-url http://oidc:8080/default/.well-known/openid-configuration --scopes email --scopes profile 2>&1
+          gx admin auth list 2>&1
+          sec "Pagina de login lista a fonte?"
+          curl -sS "$BASE/user/login" | grep -oiE 'href="[^"]*/user/oauth2/[^"]*"' | head -3
+          gx admin auth add-oauth --name mockkeys --provider openidConnect --key gitea-client --secret "$OIDC_SECRET" \
+            --auto-discover-url http://oidc:8080/default/.well-known/openid-configuration --scopes email --scopes profile \
+            --ssh-public-key-claim-name ssh_keys 2>&1
+          gx admin auth list 2>&1
+          sec "Pagina de login lista as fontes?"
+          curl -sS "$BASE/user/login" | grep -oiE 'href="[^"]*/user/oauth2/[^"]*"' | head -3
+          oidc_login() { # JAR FONTE USUARIO EMAIL [CHAVE_SSH_PUBLICA]
+            local jar="$1" src="$2" user="$3" email="$4" key="${5:-}" loc cb claims
+            rm -f "$jar"
+            claims=$(jq -cn --arg e "$email" --arg u "$user" --arg k "$key" \
+              '{email:$e,preferred_username:$u,name:"Usuario de teste",email_verified:true} + (if $k != "" then {ssh_keys:[$k]} else {} end)')
+            loc=$(curl -sS -c "$jar" -b "$jar" -o /dev/null -D - "$BASE/user/oauth2/$src" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "1) GET /user/oauth2/$src -> redireciona para: ${loc%%\?*}"
+            echo "   parametros do authorize: $(echo "${loc#*\?}" | tr '&' '\n' | cut -d= -f1 | tr '\n' ' ')"
+            cb=$(curl -sS -o /dev/null -D - -X POST --data-urlencode "username=$user" --data-urlencode "claims=$claims" \
+              "$loc" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "2) login no provedor -> redireciona para: ${cb%%\?*}"
+            curl -sS -c "$jar" -b "$jar" -o /dev/null -D - "$cb" | tr -d '\r' | grep -iE '^(HTTP|location)' | sed 's/^/3) callback no Gitea: /'
+            code=$(curl -sS -b "$jar" -o /dev/null -w '%{http_code}' "$BASE/user/settings")
+            echo "4) GET /user/settings com o cookie de sessao -> HTTP $code (200 = logado; 303 = mandado ao login)"
+          }
+          sec "Primeiro login (auto-registro ligado por GITEA__oauth2_client__ENABLE_AUTO_REGISTRATION=true, USERNAME=preferred_username)"
+          oidc_login oidc1.jar mock truthid-user truthid-user@example.org
+          sec "Usuario criado, visto pelo admin"
+          api "$TOK_ADM" GET '/admin/users?limit=50'; show '[.[]|select(.login=="truthid-user")|{login,email,active,login_name,source_id,is_admin,restricted}]'
+          echo "total de usuarios: $(jq length body.json)"
+          sec "Segundo login (mesmo usuario no provedor): reaproveita a conta ou cria outra?"
+          oidc_login oidc2.jar mock truthid-user truthid-user@example.org
+          api "$TOK_ADM" GET '/admin/users?limit=50'; echo "total de usuarios: $(jq length body.json); com login truthid-user: $(jq '[.[]|select(.login=="truthid-user")]|length' body.json)"
+          sec "Outro usuario do provedor (outro sub) chegando com o MESMO e-mail de uma conta existente"
+          oidc_login oidc3.jar mock outro-sub truthid-user@example.org
+          api "$TOK_ADM" GET '/admin/users?limit=50'; echo "total de usuarios: $(jq length body.json); logins: $(jq -c '[.[].login]' body.json)"
+          sec "Conta criada por OIDC usa git por HTTP com token (a conta nao tem senha local)"
+          TOK_T=$(gx admin user generate-access-token --username truthid-user --token-name ci --scopes all | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_T"; set_env TOK_T "$TOK_T"
+          api "$TOK_T" POST /user/repos '{"name":"oidc-repo","auto_init":true}'; show '{full_name}'
+          ghttp truthid-user "$TOK_T" clone -q "$BASE/truthid-user/oidc-repo.git" oidc-repo 2>&1; echo "exit clone=$?"
+          sec "Chave SSH que vem como claim do provedor (--ssh-public-key-claim-name ssh_keys) vira chave do usuario? E vale para verificar assinatura?"
+          ssh-keygen -q -t ed25519 -N '' -C 'keyuser-oidc' -f k_oidc
+          oidc_login oidc4.jar mockkeys keyuser keyuser@example.org "$(cat k_oidc.pub)"
+          api "$TOK_ADM" GET /users/keyuser/keys; jq -c '.[0]|keys' body.json 2>/dev/null; show '[.[]|{title,key_type,fingerprint}]'
+          echo "fingerprint da chave que o provedor enviou: $(ssh-keygen -lf k_oidc.pub | awk '{print $2}')"
+          TOK_K=$(gx admin user generate-access-token --username keyuser --token-name ci --scopes all | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_K"; set_env TOK_K "$TOK_K"
+          api "$TOK_K" POST /user/repos '{"name":"kr","auto_init":true}'; show '{full_name}'
+          ghttp keyuser "$TOK_K" clone -q "$BASE/keyuser/kr.git" kr 2>&1
+          git -C kr config user.name "Key User"; git -C kr config user.email keyuser@example.org
+          echo k > kr/k.txt; git -C kr add k.txt
+          git -C kr -c gpg.format=ssh -c user.signingkey="$W/k_oidc" commit -q -S -m "assinado com a chave vinda do OIDC" 2>&1 | tail -1
+          ghttp keyuser "$TOK_K" -C kr push origin main 2>&1 | tail -2
+          KSHA=$(git -C kr rev-parse HEAD)
+          api "$TOK_K" GET "/repos/keyuser/kr/git/commits/$KSHA"
+          echo "commit assinado pela chave vinda do claim: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
+          sec "Mesma chave vinda do claim, agora verificada pelo fluxo web (sessao do proprio login OIDC, sem senha local)"
+          verify_ssh_key oidc4.jar "$TOK_K" k_oidc k_oidc.pub
+          api "$TOK_K" GET "/repos/keyuser/kr/git/commits/$KSHA"
+          echo "mesmo commit depois de verificar a chave: $(jq -c '.commit.verification|{verified,reason,signer}' body.json)"
+
+      - name: 8 Federacao, nodeinfo, cron, API, mirror, webhook, Actions, integracoes
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          GW=$(docker network inspect gnet -f '{{(index .IPAM.Config 0).Gateway}}')
+          python3 -m http.server 9000 --bind 0.0.0.0 > "$W/hook.log" 2>&1 &
+          echo $! > "$W/hook.pid"
+          sec "nodeinfo e federacao (config padrao: [federation] ENABLED nao definido)"
+          for p in /.well-known/nodeinfo /api/v1/nodeinfo /api/v1/activitypub/user-id/1; do
+            code=$(curl -sS -o "$W/body.json" -w '%{http_code}' "$BASE$p"); echo "GET $p -> HTTP $code: $(head -c 300 "$W/body.json" | tr '\n' ' ')"
+          done
+          sec "Federacao LIGADA: instancia C descartavel em outra porta, com GITEA__federation__ENABLED=true"
+          docker volume create gitea-fed >/dev/null
+          docker run -d --name gitea-fed --network gnet -p 3001:3000 -v gitea-fed:/data \
+            -e GITEA__security__INSTALL_LOCK=true -e GITEA__database__DB_TYPE=sqlite3 \
+            -e GITEA__server__ROOT_URL=http://localhost:3001/ -e GITEA__federation__ENABLED=true "$IMG" >/dev/null
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:3001/api/healthz && break; sleep 2; done
+          for p in /.well-known/nodeinfo /api/v1/nodeinfo /api/v1/activitypub/user-id/1; do
+            code=$(curl -sS -o "$W/body.json" -w '%{http_code}' "http://localhost:3001$p"); echo "(federacao ligada) GET $p -> HTTP $code: $(head -c 300 "$W/body.json" | tr '\n' ' ')"
+          done
+          sec "Saida padrao (SEM ALLOWED_HOST_LIST): na instancia C, mirror e webhook para endereco da rede privada"
+          GCONT=gitea-fed gx admin user create --admin --username cadm --email cadm@example.org --password "$PW_ADM" --must-change-password=false 2>&1 | tail -1
+          TOK_CC=$(GCONT=gitea-fed gx admin user generate-access-token --username cadm --token-name t --scopes all | tail -1 | awk '{print $NF}')
+          echo "::add-mask::$TOK_CC"
+          BASE=http://localhost:3001 api "$TOK_CC" POST /user/repos '{"name":"x","auto_init":true}'; show '{full_name}'
+          BASE=http://localhost:3001 api "$TOK_CC" POST /repos/migrate '{"clone_addr":"http://gitea:3000/adm/demo.git","repo_name":"espelho","mirror":true,"service":"git"}'
+          echo "mirror para http://gitea:3000 (IP privado da rede docker): $(msg)"
+          BASE=http://localhost:3001 api "$TOK_CC" POST /repos/cadm/x/hooks "$(jq -n --arg u "http://$GW:9000/hook" '{type:"gitea",active:true,events:["push"],config:{url:$u,content_type:"json"}}')"
+          HID=$(jq -r .id "$W/body.json")
+          BASE=http://localhost:3001 api "$TOK_CC" POST "/repos/cadm/x/hooks/$HID/tests"; echo "mensagem: $(msg)"
+          sleep 5
+          echo "log do servidor C sobre a entrega:"; docker logs gitea-fed 2>&1 | grep -i 'webhook' | cut -c1-500 | tail -3
+          echo "requisicoes que chegaram ao receptor: $(grep -c POST "$W/hook.log")"
+          docker rm -f gitea-fed >/dev/null; docker volume rm gitea-fed >/dev/null
+          sec "Tarefas agendadas do servidor (admin API)"
+          api "$TOK_ADM" GET /admin/cron; show '[.[]|{name,schedule}]'
+          sec "Tamanho da API (swagger.v1.json)"
+          curl -sS "$BASE/swagger.v1.json" -o swagger.json -w 'GET /swagger.v1.json -> HTTP %{http_code}\n'
+          jq -c '{versao:.info.version,caminhos:(.paths|length),grupos:([.paths[][]?|select(type=="object")|.tags[]?]|unique)}' swagger.json
+          sec "Mirror de pull (outro repo da mesma instancia) e mirror de push"
+          note "repo fonte (sem protecao de branch) usado nestes testes, para o push direto do adm nao ser barrado"
+          api "$TOK_ADM" POST /user/repos '{"name":"fonte","auto_init":true,"default_branch":"main"}'; show '{full_name}'
+          ghttp adm "$TOK_ADM" clone -q "$BASE/adm/fonte.git" fonte 2>&1
+          git -C fonte config user.name "Adm Teste"; git -C fonte config user.email adm@example.org
+          api "$TOK_ADM" POST /repos/migrate '{"clone_addr":"http://localhost:3000/adm/fonte.git","repo_name":"fonte-espelho","mirror":true,"service":"git","mirror_interval":"8h"}'
+          show '{full_name,mirror,mirror_interval,original_url}'; echo "mensagem: $(msg)"
+          echo y > fonte/nova.txt; git -C fonte add nova.txt; git -C fonte commit -qm "nova.txt para o mirror"
+          ghttp adm "$TOK_ADM" -C fonte push origin main 2>&1 | tail -2
+          echo "head fonte (antes do sync):         $(git ls-remote "$BASE/adm/fonte-espelho.git" refs/heads/main | cut -c1-12) (espelho) x $(git ls-remote "$BASE/adm/fonte.git" refs/heads/main | cut -c1-12) (fonte)"
+          api "$TOK_ADM" POST /repos/adm/fonte-espelho/mirror-sync; echo "mensagem: $(msg)"
+          sleep 8
+          echo "head fonte:          $(git ls-remote "$BASE/adm/fonte.git" refs/heads/main | cut -c1-12)"
+          echo "head fonte-espelho:  $(git ls-remote "$BASE/adm/fonte-espelho.git" refs/heads/main | cut -c1-12)"
+          api "$TOK_ADM" POST /user/repos '{"name":"alvo-push","auto_init":false}'; show '{full_name,empty}'
+          api "$TOK_ADM" POST /repos/adm/fonte/push_mirrors "$(jq -n --arg p "$TOK_ADM" '{remote_address:"http://localhost:3000/adm/alvo-push.git",remote_username:"adm",remote_password:$p,interval:"8h",sync_on_commit:true}')"
+          show '{remote_name,remote_address,interval,sync_on_commit}'; echo "mensagem: $(msg)"
+          api "$TOK_ADM" POST /repos/adm/fonte/push_mirrors-sync; echo "mensagem: $(msg)"
+          sleep 8
+          echo "head alvo-push:      $(git ls-remote "$BASE/adm/alvo-push.git" refs/heads/main | cut -c1-12)"
+          sec "AGit: quem contribui de fora abre PR sem fork, com push para refs/for/main (contrib, sem escrita em adm/fonte)"
+          ghttp contrib "$TOK_C" clone -q "$BASE/adm/fonte.git" c-agit 2>&1
+          git -C c-agit config user.name "Contrib Teste"; git -C c-agit config user.email contrib@example.org
+          echo agit > c-agit/agit.txt; git -C c-agit add agit.txt; git -C c-agit commit -qm "agit.txt via refs/for"
+          ghttp contrib "$TOK_C" -C c-agit push origin HEAD:refs/for/main -o topic=agit-teste -o title="PR por AGit" 2>&1 | tail -8
+          echo "exit push agit=${PIPESTATUS[0]}"
+          api "$TOK_ADM" GET '/repos/adm/fonte/pulls?state=all'; show '[.[]|{number,title,state,autor:.user.login,head:.head.label,merged}]'
+          sec "Webhook na instancia A (com [security] ALLOWED_HOST_LIST=private,loopback): receptor local no host, evento push"
+          B0=$(grep -c POST "$W/hook.log")
+          api "$TOK_ADM" POST /repos/adm/fonte/hooks "$(jq -n --arg u "http://$GW:9000/hook" '{type:"gitea",active:true,events:["push","pull_request","issues"],config:{url:$u,content_type:"json"}}')"
+          show '{id,type,active,events}'
+          echo z > fonte/z.txt; git -C fonte add z.txt; git -C fonte commit -qm "z.txt para o webhook"
+          ghttp adm "$TOK_ADM" -C fonte push origin main 2>&1 | tail -1
+          sleep 6
+          echo "requisicoes POST recebidas pelo receptor (antes: $B0, agora: $(grep -c POST "$W/hook.log")):"; grep -E 'POST' "$W/hook.log" | tail -3 | sed 's/^/  /'
+          sec "Actions (CI embutido) na configuracao padrao"
+          api "$TOK_ADM" GET /repos/adm/demo/actions/runs; show '{total_count}'; echo "mensagem: $(msg)"
+          api "$TOK_ADM" GET /repos/adm/demo; show '{has_actions}'
+          sec "Registro de pacotes, releases, wiki"
+          api "$TOK_ADM" GET /packages/adm; show 'length'
+          api "$TOK_ADM" POST /repos/adm/demo/releases '{"tag_name":"v0.0.1","name":"primeira","target_commitish":"main"}'; show '{tag_name,name,draft}'
+          sec "Uso de recursos depois de tudo"
+          docker stats --no-stream --format 'gitea: mem={{.MemUsage}} cpu={{.CPUPerc}}' gitea
+          docker exec gitea sh -c 'du -sh /data /data/git/repositories /data/gitea 2>/dev/null; ls -la /data/gitea | head -20'
+
+      - name: 9 Backup (gitea dump) e restauracao em volume novo
+        if: always()
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Estado antes"
+          snap | tee state-before.txt
+          ssh-keyscan -p 2222 localhost 2>/dev/null | ssh-keygen -lf - 2>&1 | sed 's/^/host key antes: /' | tee hostkey-before.txt
+          sec "gitea dump (dentro do container em execucao; a doc manda parar o servico: nao medido com parada)"
+          t0=$(date +%s)
+          docker exec -u git -w /tmp gitea /usr/local/bin/gitea dump -c /data/gitea/conf/app.ini 2>&1 | tail -8
+          echo "duracao do dump: $(( $(date +%s) - t0 ))s"
+          ZIP=$(docker exec gitea sh -c 'ls /tmp/gitea-dump-*.zip' | head -1)
+          docker cp "gitea:$ZIP" dump.zip && ls -l dump.zip
+          sec "Conteudo do zip (primeiro nivel e itens de interesse)"
+          unzip -l dump.zip | awk 'NR>3{print $4}' | awk -F/ 'NF{print $1}' | sort | uniq -c
+          unzip -l dump.zip | grep -E 'app.ini|gitea-db.sql|gitea.db|authorized_keys|ssh_host|\.git/config|repos/adm/demo.git/HEAD' | head -12
+          unzip -q dump.zip -d dump
+          ls -la dump
+          sec "Parar a instancia A e restaurar em volume NOVO (passos da doc para Docker: data/ -> /data/gitea, repos/ -> /data/git/repositories, chown, regenerate hooks)"
+          docker stop gitea >/dev/null && echo "A parada"
+          docker volume create gitea-restore >/dev/null
+          note "B sobe uma vez com volume vazio (o entrypoint cria /data/git e /data/git/.ssh), para a copia da doc cair num container ja inicializado"
+          GCONT=gitea-b
+          start_gitea gitea-b gitea-restore >/dev/null
+          wait_up gitea-b && docker stop gitea-b >/dev/null && echo "B inicializada e parada"
+          docker run --rm -v gitea-restore:/data -v "$W/dump:/dump:ro" --entrypoint sh "$IMG" -c '
+            set -e
+            cp -a /dump/data/. /data/gitea/
+            cp -a /dump/repos/. /data/git/repositories/
+            chown -R git:git /data
+            ls /data /data/gitea /data/git'
+          docker start gitea-b >/dev/null
+          t0=$(date +%s); wait_up gitea-b && echo "B respondeu em $(( $(date +%s) - t0 ))s"
+          GCONT=gitea-b gx admin regenerate hooks 2>&1 | tail -3
+          sec "Estado depois (instancia B, volume restaurado)"
+          snap | tee state-after.txt
+          echo "--- diff antes/depois (vazio = igual) ---"
+          diff state-before.txt state-after.txt && echo "(sem diferencas)"
+          sec "O token criado em A ainda vale em B? (prova de que os segredos do app.ini voltaram)"
+          api "$TOK_ADM" GET /user; show '{login,is_admin}'
+          sec "Clone e fsck a partir de B, push por HTTP em B (hooks), SSH em B"
+          ghttp adm "$TOK_ADM" clone -q "$BASE/adm/fonte.git" fonte-b 2>&1
+          git -C fonte-b fsck 2>&1 | tail -3; echo "exit fsck=${PIPESTATUS[0]}"
+          git -C fonte-b config user.name "Adm Teste"; git -C fonte-b config user.email adm@example.org
+          echo pos > fonte-b/pos-restore.txt; git -C fonte-b add pos-restore.txt; git -C fonte-b commit -qm "pos-restore"
+          ghttp adm "$TOK_ADM" -C fonte-b push origin main 2>&1 | tail -3
+          echo "exit push em B=${PIPESTATUS[0]}"
+          ssh-keyscan -p 2222 localhost 2>/dev/null | ssh-keygen -lf - 2>&1 | sed 's/^/host key depois: /'
+          cat hostkey-before.txt
+          SSHCMD="ssh -i $W/k_auth -p 2222 -o IdentitiesOnly=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+          GIT_SSH_COMMAND="$SSHCMD" git clone ssh://git@localhost:2222/adm/demo.git demo-ssh-b 2>&1 | tail -3
+          echo "exit clone ssh em B (sem regenerar chaves)=${PIPESTATUS[0]}"
+          sec "Se o SSH falhou: gitea admin regenerate keys e nova tentativa"
+          docker exec gitea-b sh -c 'id git; ls -ld /data /data/git /data/git/.ssh; ls -la /data/git/.ssh' 2>&1 | head -12
+          GCONT=gitea-b gx admin regenerate keys 2>&1 | tail -3
+          echo "(tentativa com o usuario padrao do exec, root)"
+          docker exec gitea-b /usr/local/bin/gitea -c /data/gitea/conf/app.ini admin regenerate keys 2>&1 | tail -3
+          docker exec gitea-b sh -c 'ls -la /data/git/.ssh' 2>&1 | head -6
+          rm -rf demo-ssh-b2
+          GIT_SSH_COMMAND="$SSHCMD" git clone ssh://git@localhost:2222/adm/demo.git demo-ssh-b2 2>&1 | tail -3
+          echo "exit clone ssh em B (depois de regenerar)=${PIPESTATUS[0]}"
+          sec "Login por OIDC depois do restore (a fonte e o usuario voltaram?)"
+          GCONT=gitea-b gx admin auth list 2>&1
+          docker stats --no-stream --format 'B: mem={{.MemUsage}} cpu={{.CPUPerc}}' gitea-b
+
+      - name: 10 Fechamento
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          cd "$RUNNER_TEMP/m" && . ./lib.sh
+          sec "Fim"
+          date -u
+          for c in gitea gitea-b oidc; do docker ps -a --filter "name=^$c$" --format '{{.Names}} {{.Status}}'; done
+          echo "linhas [E] no log de A: $(docker logs gitea 2>&1 | grep -c '\[E\]')"
+          docker logs gitea 2>&1 | grep '\[E\]' | cut -c1-600 | head -12
+          echo "linhas [E] no log de B: $(docker logs gitea-b 2>&1 | grep -c '\[E\]')"
+          docker logs gitea-b 2>&1 | grep '\[E\]' | cut -c1-600 | head -12
+          kill "$(cat "$W/hook.pid")" 2>/dev/null
