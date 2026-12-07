@@ -2,6 +2,24 @@
 
 Mais recente no topo.
 
+### 2026-12-07 — Sessão 2 (Etapa 1 do SPEC: comparar as bases, equipe de 3 workers)
+
+- **Pedido**: executar a Etapa 1 do `SPEC.md` §7 (testar as bases com tarefas reais), em equipe. Só investigação, nenhum código.
+- **Feito**: um relatório por base em `project/pesquisa/`, cada fato marcado como medido (comando, saída, run id), lido na doc (URL) ou não verificado:
+  - Gitea 28.4.0 (PR #5, `gitea.md`);
+  - Radicle 1.10.3 (PR #6, `radicle.md`);
+  - Forgejo 17.0.2 e 15.0.12 (PR #7, `forgejo.md`). O Forgejo entrou por sugestão da pesquisa do workspace de 2026-11-13, e não está no SPEC.
+- **Como mediu**: no CI, por PRs rascunho descartáveis "NÃO MESCLAR" com um workflow só na branch de medição (#4 Gitea, #2 Radicle, #3 Forgejo). Autorizado pelo dono nesta sessão (mudança de CI, §4). Nada rodou na VM.
+- **Revisão**: 1 revisor adversarial por PR (nenhum achado crítico; achados importantes de procedência e de frase mais forte que a prova). Uma rodada de correção de texto por PR, aplicada pelo mesmo worker, sem medição nova. O delta de cada correção não voltou ao revisor: é texto de relatório, e nenhuma afirmação nova foi medida (as novas são marcadas "lido" ou "não verificado").
+- **Pontos que os relatórios deixam sem decisão** (nenhum relatório escolhe base):
+  - **P-01/P-02** continuam abertas. Os relatórios dão dados, não veredito.
+  - **Licença do Forgejo**: MIT até a v8.0.3 e GPL-3.0 a partir da v9.0.0 (lido; hashes dos `LICENSE` medidos). O que isso implica para o trellis (MIT) fica como pergunta, não como conclusão.
+  - **Radicle**: a chave que assinou o 1.10.3 não está na lista da página de download (coincide com a do `install.sh`); recuperação do nó com o mesmo NID e causa do descarte do commit forjado não determinadas.
+  - **Assinatura SSH de usuário no Forgejo**: não verificada (o POST de verificação devolveu 200 sem verificar; causa não identificada).
+- **Não verificado em nenhum dos três**: interface web e experiência de contribuir pelo navegador; escala e bancos que não SQLite; OIDC com TruthID (Gitea e Forgejo usaram um provedor de teste); integridade do histórico no Gitea.
+- **CI**: `guard` verde nos 3 PRs, lido por `gh pr view`: #5 em `9dee351`, #6 em `ac18744`, #7 em `24bf8cf` (este com o registro num commit seguinte, só docs). Os PRs de medição #2, #3 e #4 também verdes.
+- **Fica**: decidir se os workflows de medição (hoje só nas branches `mut/medicao-*`) são guardados antes de fechar esses PRs; fechar #2, #3 e #4; P-01, P-02 e a Etapa 2 do SPEC.
+
 ### 2026-11-12 — Sessão 1 (criação do projeto)
 
 - **Pedido**: criar o projeto a partir do documento "Arven Code", com o nome trellis, dentro da Arven Labs.
