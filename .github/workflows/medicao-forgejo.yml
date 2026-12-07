@@ -398,8 +398,10 @@ jobs:
           if [ -n "$TOK" ]; then
             SIG=$(printf '%s' "$TOK" | ssh-keygen -Y sign -n "${NS:-gitea}" -f "$RUNNER_TEMP/sshk" 2>/dev/null)
             echo "assinatura gerada: $([ -n "$SIG" ] && echo sim || echo NAO)"
-            curl -sS -m 20 -c "$JA" -b "$JA" -o "$RUNNER_TEMP/verify-resp.html" -w "POST verify_ssh: HTTP %{http_code} -> %{redirect_url}\n" \
-              --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$KFP" --data-urlencode "signature=$SIG" \
+            CSRF=$(grep -oE 'name="_csrf" value="[^"]+"' "$RUNNER_TEMP/keys2.html" | head -1 | sed -E 's/.*value="([^"]+)"/\1/')
+            echo "_csrf encontrado na pagina: $([ -n "$CSRF" ] && echo sim || echo NAO)"
+            curl -sS -m 20 -c "$JA" -b "$JA" -o "$RUNNER_TEMP/verify-resp.html" -w "POST verify_ssh (com _csrf): HTTP %{http_code} -> %{redirect_url}\n" \
+              --data-urlencode "_csrf=$CSRF" --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$KFP" --data-urlencode "signature=$SIG" \
               "http://localhost:3000/user/settings/keys"
             echo "--- mensagem (flash) da resposta ao POST"
             sed -E 's/<[^>]+>/\n/g' "$RUNNER_TEMP/verify-resp.html" | python3 -I -c 'import sys,html; print(html.unescape(sys.stdin.read()))' | grep -v '^[[:space:]]*$' | grep -iE 'verif|invalid|error|fail|success|signature|token' | grep -v "echo -n\|ssh-keygen\|SET /p" | head -8 | cut -c1-240
