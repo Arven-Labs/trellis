@@ -454,6 +454,16 @@ jobs:
           for p in /.well-known/nodeinfo /api/v1/nodeinfo /api/v1/activitypub/user-id/1; do
             code=$(curl -sS -o "$W/body.json" -w '%{http_code}' "$BASE$p"); echo "GET $p -> HTTP $code: $(head -c 300 "$W/body.json" | tr '\n' ' ')"
           done
+          sec "Federacao LIGADA: instancia C descartavel em outra porta, com GITEA__federation__ENABLED=true"
+          docker volume create gitea-fed >/dev/null
+          docker run -d --name gitea-fed --network gnet -p 3001:3000 -v gitea-fed:/data \
+            -e GITEA__security__INSTALL_LOCK=true -e GITEA__database__DB_TYPE=sqlite3 \
+            -e GITEA__server__ROOT_URL=http://localhost:3001/ -e GITEA__federation__ENABLED=true "$IMG" >/dev/null
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://localhost:3001/api/healthz && break; sleep 2; done
+          for p in /.well-known/nodeinfo /api/v1/nodeinfo /api/v1/activitypub/user-id/1; do
+            code=$(curl -sS -o "$W/body.json" -w '%{http_code}' "http://localhost:3001$p"); echo "(federacao ligada) GET $p -> HTTP $code: $(head -c 300 "$W/body.json" | tr '\n' ' ')"
+          done
+          docker rm -f gitea-fed >/dev/null; docker volume rm gitea-fed >/dev/null
           sec "Tarefas agendadas do servidor (admin API)"
           api "$TOK_ADM" GET /admin/cron; show '[.[]|{name,schedule}]'
           sec "Tamanho da API (swagger.v1.json)"
