@@ -1,6 +1,7 @@
 name: medicao-forgejo
 
 # MEDICAO DESCARTAVEL (trellis, rodada 1): NAO MESCLAR. Vive so na branch mut/medicao-forgejo.
+# (2a versao do commit: o 1o run ficou preso em fila durante a queda do GitHub Actions de 2026-12-07.)
 # Sobe o Forgejo oficial (imagem fixada por tag, digest no log) e roda o roteiro da SPEC Etapa 1
 # por API/CLI/git. Nada de dado pessoal: usuarios @example.invalid, senha gerada no job e mascarada.
 on:
