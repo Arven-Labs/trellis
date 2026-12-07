@@ -1,0 +1,754 @@
+name: medicao-forgejo
+
+# MEDICAO DESCARTAVEL (trellis, rodada 1): NAO MESCLAR. Vive so na branch mut/medicao-forgejo.
+# (2a versao do commit: o 1o run ficou preso em fila durante a queda do GitHub Actions de 2026-12-07.)
+# Sobe o Forgejo oficial (imagem fixada por tag, digest no log) e roda o roteiro da SPEC Etapa 1
+# por API/CLI/git. Nada de dado pessoal: usuarios @example.invalid, senha gerada no job e mascarada.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["17.0.2", "15.0.12"]
+    env:
+      FG_VERSION: ${{ matrix.version }}
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: "00 ambiente, imagem, licenca (fonte)"
+        timeout-minutes: 8
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          cat > "$RUNNER_TEMP/lib.sh" <<'LIBEOF'
+          export LC_ALL=C GIT_TERMINAL_PROMPT=0
+          BASE="${BASE:-http://localhost:3000}"
+          CT="${CT:-fgA}"
+          LAST="$RUNNER_TEMP/last.json"
+          hdr() { printf '\n##### %s\n' "$*"; }
+          # req USUARIO METODO CAMINHO [JSON]  (corpo em $LAST, status em $CODE)
+          req() {
+            local u="$1" m="$2" p="$3" d="${4:-}"
+            local args=(-sS -m 60 -o "$LAST" -w '%{http_code}' -X "$m")
+            if [ -n "$u" ]; then args+=(-u "$u:$PW"); fi
+            if [ -n "$d" ]; then args+=(-H 'Content-Type: application/json' -d "$d"); fi
+            CODE=$(curl "${args[@]}" "$BASE$p" 2>"$RUNNER_TEMP/curl.err")
+            if [ -s "$RUNNER_TEMP/curl.err" ]; then cat "$RUNNER_TEMP/curl.err"; fi
+            printf 'HTTP %s  %s %s (como %s)\n' "$CODE" "$m" "$p" "${u:-anonimo}"
+          }
+          body() { head -c "${1:-600}" "$LAST"; echo; }
+          j() { jq -c "$1" "$LAST" 2>&1 | head -c "${2:-900}"; echo; }
+          ga() { local v="AUTH_$1"; printf 'Authorization: Basic %s' "${!v}"; }
+          # G USUARIO DIR args...  (git em DIR com a credencial do usuario)
+          G() { local u="$1" d="$2"; shift 2; git -C "$d" -c "http.extraHeader=$(ga "$u")" "$@" 2>&1; }
+          dx() { docker exec -u git "$CT" forgejo "$@" 2>&1; }
+          start() {
+            local n="$1" port="$2"; shift 2
+            mkdir -p "$RUNNER_TEMP/data-$n"
+            docker run -d --name "$n" --network host \
+              -e USER_UID="$(id -u)" -e USER_GID="$(id -g)" \
+              -e SSH_LISTEN_PORT="$((port + 2000))" \
+              -e FORGEJO__security__INSTALL_LOCK=true \
+              -e FORGEJO__server__DOMAIN=localhost \
+              -e FORGEJO__server__HTTP_PORT="$port" \
+              -e FORGEJO__server__ROOT_URL="http://localhost:$port/" \
+              -e FORGEJO__server__DISABLE_SSH=true \
+              -e FORGEJO__database__DB_TYPE=sqlite3 \
+              "$@" -v "$RUNNER_TEMP/data-$n:/data" "$IMG" >/dev/null
+            local i c
+            for i in $(seq 1 60); do
+              c=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "http://localhost:$port/api/healthz")
+              if [ "$c" = 200 ]; then echo "$n pronto em ~$((i * 2))s (porta $port)"; return 0; fi
+              sleep 2
+            done
+            echo "$n NAO ficou pronto"; docker logs "$n" 2>&1 | tail -30; return 1
+          }
+          LIBEOF
+          PW=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"
+          echo "PW=$PW" >> "$GITHUB_ENV"
+          for u in adm alice bob carol dave; do
+            x=$(printf '%s:%s' "$u" "$PW" | base64 -w0)
+            echo "::add-mask::$x"
+            echo "AUTH_$u=$x" >> "$GITHUB_ENV"
+          done
+          hdr() { printf '\n##### %s\n' "$*"; }
+          hdr "contexto"
+          date -u
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          echo "versao alvo: $FG_VERSION"
+          docker --version; git --version; gpg --version | head -1; ssh -V; jq --version; python3 --version
+          hdr "pull da imagem (codeberg.org primeiro, espelho oficial data.forgejo.org depois)"
+          IMG=""
+          for reg in codeberg.org data.forgejo.org; do
+            echo "tentativa: docker pull $reg/forgejo/forgejo:$FG_VERSION"
+            if docker pull "$reg/forgejo/forgejo:$FG_VERSION"; then IMG="$reg/forgejo/forgejo:$FG_VERSION"; break; fi
+            echo "FALHOU o pull em $reg"
+          done
+          echo "IMG=$IMG"
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          docker image inspect "$IMG" --format 'id={{.Id}} digests={{json .RepoDigests}} created={{.Created}} os/arch={{.Os}}/{{.Architecture}}'
+          docker run --rm --entrypoint forgejo "$IMG" --version
+          docker run --rm --entrypoint sh "$IMG" -c 'head -2 /etc/os-release; command -v git curl wget unzip sqlite3 gpg ssh-keygen; find / -maxdepth 3 -iname "LICENSE*" -not -path "/proc/*" 2>/dev/null | head'
+          hdr "LICENCA (lida da fonte em code.forgejo.org, instancia do proprio projeto)"
+          API=https://code.forgejo.org/api/v1/repos/forgejo/forgejo
+          for ref in v8.0.3 v9.0.0 "v$FG_VERSION"; do
+            curl -sS -m 40 "$API/raw/LICENSE?ref=$ref" -o "$RUNNER_TEMP/LIC.$ref" -w "LICENSE@$ref HTTP %{http_code}\n"
+            echo "  sha256=$(sha256sum "$RUNNER_TEMP/LIC.$ref" | cut -c1-64)"
+            echo "  linhas 1-3: $(head -3 "$RUNNER_TEMP/LIC.$ref" | tr '\n' '|' | sed 's/  */ /g')"
+          done
+          echo "--- historico do arquivo LICENSE (branch forgejo)"
+          curl -sS -m 40 "$API/commits?sha=forgejo&path=LICENSE&limit=10&stat=false&verification=false&files=false" \
+            | jq -r '.[] | [.sha, .created, (.commit.message | split("\n")[0])] | @tsv'
+          echo "--- README@v$FG_VERSION (trecho sobre licenca)"
+          curl -sS -m 40 "$API/raw/README.md?ref=v$FG_VERSION" | grep -i -A4 '^## License'
+          echo "--- commit da tag v$FG_VERSION"
+          curl -sS -m 40 "$API/tags/v$FG_VERSION" | jq -r '[.name, .commit.sha, .commit.created] | @tsv'
+
+      - name: "01 sobe instancia A e cria usuarios (CLI)"
+        timeout-minutes: 6
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          hdr "subir A (porta 3000), padroes da imagem + push-create e webhook para loopback"
+          start fgA 3000 -e FORGEJO__repository__ENABLE_PUSH_CREATE_USER=true -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback
+          docker exec fgA sh -c 'forgejo --version; ls -la /data /data/gitea/conf 2>&1 | head -20'
+          hdr "versao via API"
+          req "" GET /api/v1/version; body
+          req "" GET /api/forgejo/v1/version; body
+          hdr "criar usuarios (forgejo admin user create)"
+          dx admin user create --admin --username adm --password "$PW" --email adm@example.invalid --must-change-password=false
+          for u in alice bob carol dave; do
+            dx admin user create --username "$u" --password "$PW" --email "$u@example.invalid" --must-change-password=false
+          done
+          dx admin user list
+          hdr "cada usuario autentica na API?"
+          for u in adm alice bob carol dave; do req "$u" GET /api/v1/user; j '{login,is_admin,email,visibility,restricted,avatar_url}'; done
+
+      - name: "02 repositorio: criar, clonar, push, push-create"
+        timeout-minutes: 6
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"; mkdir -p "$W"
+          hdr "criar repo publico (API, alice)"
+          req alice POST /api/v1/user/repos '{"name":"proj","auto_init":true,"default_branch":"main","private":false,"description":"medicao"}'
+          j '{id,full_name,default_branch,private,clone_url,empty}'
+          hdr "clone anonimo do repo publico"
+          git clone http://localhost:3000/alice/proj.git "$W/anon" 2>&1 | tail -2
+          echo "exit do clone anonimo: ${PIPESTATUS[0]}"; git -C "$W/anon" log --format='%h %an %s' | head
+          hdr "clone autenticado, commit e push"
+          git -c "http.extraHeader=$(ga alice)" clone http://localhost:3000/alice/proj.git "$W/alice" 2>&1 | tail -2
+          git -C "$W/alice" config http.extraHeader "$(ga alice)"
+          git -C "$W/alice" config user.name alice; git -C "$W/alice" config user.email alice@example.invalid
+          echo hello > "$W/alice/a.txt"; git -C "$W/alice" add a.txt; git -C "$W/alice" commit -q -m "add a.txt"
+          git -C "$W/alice" push origin main 2>&1 | tail -3
+          echo "exit do push: ${PIPESTATUS[0]}"
+          req alice GET '/api/v1/repos/alice/proj/commits?limit=5&stat=false&verification=false&files=false'; j '[.[]|{sha:.sha[0:8],msg:.commit.message}]'
+          hdr "push anonimo para repo publico (esperado: recusa)"
+          git -C "$W/anon" config user.name anon; git -C "$W/anon" config user.email anon@example.invalid
+          echo x > "$W/anon/x.txt"; git -C "$W/anon" add x.txt; git -C "$W/anon" commit -q -m anon
+          git -C "$W/anon" push origin main 2>&1 | tail -3
+          echo "exit do push anonimo: ${PIPESTATUS[0]}"
+          hdr "push-create: empurrar para um repo que nao existe (ENABLE_PUSH_CREATE_USER=true nesta instancia)"
+          G alice "$W/alice" push http://localhost:3000/alice/criado-por-push.git main | tail -4
+          req alice GET /api/v1/repos/alice/criado-por-push; j '{full_name,private,empty}'
+          hdr "push-create por bob em namespace de alice (esperado: recusa)"
+          git -C "$W/anon" remote add alvo http://localhost:3000/alice/invasao.git
+          G bob "$W/anon" push alvo main | tail -3
+          req alice GET /api/v1/repos/alice/invasao; body 200
+          hdr "arquivar/transferir/excluir (ciclo de vida) como alice"
+          req alice POST /api/v1/user/repos '{"name":"efemero","auto_init":true}'; j '{full_name}'
+          req alice PATCH /api/v1/repos/alice/efemero '{"archived":true}'; j '{archived}'
+          req alice DELETE /api/v1/repos/alice/efemero; echo "(delete)"
+
+      - name: "03 contribuicao: fork, PR, revisao, merge, AGit"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"
+          hdr "bob faz fork de alice/proj"
+          req bob POST /api/v1/repos/alice/proj/forks '{}'; j '{full_name,fork,parent:.parent.full_name}'
+          sleep 2
+          git -c "http.extraHeader=$(ga bob)" clone http://localhost:3000/bob/proj.git "$W/bob" 2>&1 | tail -1
+          git -C "$W/bob" config http.extraHeader "$(ga bob)"
+          git -C "$W/bob" config user.name bob; git -C "$W/bob" config user.email bob@example.invalid
+          git -C "$W/bob" checkout -q -b feat
+          printf 'b1\n' > "$W/bob/b.txt"; git -C "$W/bob" add b.txt; git -C "$W/bob" commit -q -m "feat: add b.txt"
+          G bob "$W/bob" push origin feat | tail -2
+          hdr "bob abre PR bob:feat -> alice:main"
+          req bob POST /api/v1/repos/alice/proj/pulls '{"title":"feat: add b","head":"bob:feat","base":"main","body":"PR de medicao"}'
+          j '{number,state,user:.user.login,head:.head.label,base:.base.ref,mergeable,flow}'
+          hdr "bob tenta mergear o proprio PR (nao tem permissao de escrita; esperado: recusa)"
+          req bob POST /api/v1/repos/alice/proj/pulls/1/merge '{"Do":"merge"}'; body 300
+          hdr "alice pede mudancas, com comentario em linha"
+          req alice POST /api/v1/repos/alice/proj/pulls/1/reviews '{"event":"REQUEST_CHANGES","body":"adicione c","comments":[{"path":"b.txt","body":"comentario em linha","new_position":1}]}'
+          j '{id,state,user:.user.login,comments_count}'
+          hdr "bob corrige (push na mesma branch do fork), alice aprova"
+          printf 'c1\n' > "$W/bob/c.txt"; git -C "$W/bob" add c.txt; git -C "$W/bob" commit -q -m "feat: add c.txt"
+          G bob "$W/bob" push origin feat | tail -1
+          sleep 4
+          req alice POST /api/v1/repos/alice/proj/pulls/1/reviews '{"event":"APPROVED","body":"ok"}'; j '{id,state}'
+          req alice GET /api/v1/repos/alice/proj/pulls/1/reviews; j '[.[]|{user:.user.login,state,stale}]'
+          req alice GET /api/v1/repos/alice/proj/pulls/1/files; j '[.[]|{filename,status,additions}]'
+          hdr "alice faz merge (se recusar, espera 6 s e repete uma vez; as duas respostas ficam no log)"
+          req alice POST /api/v1/repos/alice/proj/pulls/1/merge '{"Do":"merge"}'; body 200
+          if [ "$CODE" != 200 ]; then
+            echo "1a tentativa recusada; repetindo apos 6 s"; sleep 6
+            req alice POST /api/v1/repos/alice/proj/pulls/1/merge '{"Do":"merge"}'; body 200
+          fi
+          req alice GET /api/v1/repos/alice/proj/pulls/1; j '{state,merged,merged_by:.merged_by.login,merge_commit_sha}'
+          hdr "AGit-flow: carol (sem fork, sem escrita) empurra para refs/for/main"
+          git clone -q http://localhost:3000/alice/proj.git "$W/carol" 2>&1 | tail -1
+          git -C "$W/carol" config http.extraHeader "$(ga carol)"
+          git -C "$W/carol" config user.name carol; git -C "$W/carol" config user.email carol@example.invalid
+          echo agit > "$W/carol/agit.txt"; git -C "$W/carol" add agit.txt; git -C "$W/carol" commit -q -m "agit: add agit.txt"
+          git -C "$W/carol" push origin HEAD:refs/for/main/topico-agit -o title="PR via AGit" -o description="sem fork" 2>&1 | tail -8
+          echo "exit do push AGit: ${PIPESTATUS[0]}"
+          req alice GET '/api/v1/repos/alice/proj/pulls?state=open'; j '[.[]|{n:.number,title,user:.user.login,flow,head:.head.ref}]'
+          hdr "branch protection com 1 aprovacao obrigatoria (repo prot)"
+          req alice POST /api/v1/user/repos '{"name":"prot","auto_init":true}'; j '{full_name}'
+          req alice PUT /api/v1/repos/alice/prot/collaborators/bob '{"permission":"write"}'; echo "(bob write)"
+          req alice PUT /api/v1/repos/alice/prot/collaborators/carol '{"permission":"write"}'; echo "(carol write)"
+          req alice POST /api/v1/repos/alice/prot/branch_protections '{"branch_name":"main","rule_name":"main","enable_push":false,"required_approvals":1}'
+          j '{rule_name,enable_push,required_approvals}'
+          git -c "http.extraHeader=$(ga bob)" clone -q http://localhost:3000/alice/prot.git "$W/prot-bob" 2>&1 | tail -1
+          git -C "$W/prot-bob" config http.extraHeader "$(ga bob)"
+          git -C "$W/prot-bob" config user.name bob; git -C "$W/prot-bob" config user.email bob@example.invalid
+          echo p > "$W/prot-bob/p.txt"; git -C "$W/prot-bob" add p.txt; git -C "$W/prot-bob" commit -q -m p
+          echo "--- push direto em main protegida (esperado: recusa)"
+          git -C "$W/prot-bob" push origin HEAD:main 2>&1 | tail -4
+          echo "--- push em branch x e PR dentro do mesmo repo"
+          git -C "$W/prot-bob" push origin HEAD:refs/heads/x 2>&1 | tail -1
+          req bob POST /api/v1/repos/alice/prot/pulls '{"title":"x","head":"x","base":"main"}'; j '{number,state,mergeable}'
+          echo "--- merge sem aprovacao (esperado: recusa)"
+          req alice POST /api/v1/repos/alice/prot/pulls/1/merge '{"Do":"merge"}'; body 400
+          echo "--- carol aprova, depois merge"
+          req carol POST /api/v1/repos/alice/prot/pulls/1/reviews '{"event":"APPROVED","body":"ok"}'; j '{state,user:.user.login}'
+          req alice POST /api/v1/repos/alice/prot/pulls/1/merge '{"Do":"merge"}'; body 200
+
+      - name: "04 issues"
+        timeout-minutes: 6
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"
+          hdr "anonimo cria issue (esperado: recusa)"
+          req "" POST /api/v1/repos/alice/proj/issues '{"title":"anon"}'; body 200
+          hdr "bob (sem escrita) abre issue"
+          req bob POST /api/v1/repos/alice/proj/issues '{"title":"bug: x quebra","body":"passos: 1, 2, 3"}'
+          j '{number,state,user:.user.login,title}'
+          N=$(jq -r .number "$LAST"); echo "issue N=$N"
+          hdr "alice cria label e milestone, aplica e atribui"
+          req alice POST /api/v1/repos/alice/proj/labels '{"name":"bug","color":"#ee0701","description":"algo quebrado"}'; j '{id,name,color}'
+          LID=$(jq -r .id "$LAST")
+          req alice POST /api/v1/repos/alice/proj/issues/$N/labels "{\"labels\":[$LID]}"; j '[.[]|.name]'
+          req alice POST /api/v1/repos/alice/proj/milestones '{"title":"v1","description":"primeira"}'; j '{id,title,state}'
+          MID=$(jq -r .id "$LAST")
+          req alice PATCH /api/v1/repos/alice/proj/issues/$N "{\"assignees\":[\"alice\"],\"milestone\":$MID}"; j '{assignees:[.assignees[].login],milestone:.milestone.title}'
+          hdr "comentarios e busca"
+          req bob POST /api/v1/repos/alice/proj/issues/$N/comments '{"body":"mais detalhes"}'; j '{id,user:.user.login,body}'
+          sleep 5
+          echo "--- busca global (indexador e assincrono; 1a tentativa depois de 5 s)"
+          req alice GET "/api/v1/repos/issues/search?q=quebra&type=issues&state=open"; j '[.[]|{number,title}]'
+          echo "--- busca no repositorio"
+          req alice GET "/api/v1/repos/alice/proj/issues?q=quebra&type=issues&state=open"; j '[.[]|{number,title}]'
+          hdr "fechar por mensagem de commit (fixes #N) em main"
+          git -C "$W/alice" pull -q origin main 2>&1 | tail -2
+          git -C "$W/alice" config http.extraHeader "$(ga alice)"
+          echo fix >> "$W/alice/a.txt"; git -C "$W/alice" add a.txt; git -C "$W/alice" commit -q -m "corrige x, fixes #$N"
+          G alice "$W/alice" push origin main | tail -1
+          sleep 2
+          req alice GET /api/v1/repos/alice/proj/issues/$N; j '{number,state,closed_at}'
+          hdr "referencia cruzada e timeline"
+          req alice GET /api/v1/repos/alice/proj/issues/$N/timeline; j '[.[]|{type,user:.user.login}]'
+          hdr "issue em repo privado de outro usuario (esperado: 404)"
+          req alice POST /api/v1/user/repos '{"name":"secret","private":true,"auto_init":true}'; j '{full_name,private}'
+          req bob GET /api/v1/repos/alice/secret/issues; body 200
+
+      - name: "05 permissoes, organizacao, identidades"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"
+          hdr "repo privado alice/secret: visibilidade"
+          req bob GET /api/v1/repos/alice/secret; body 200
+          req "" GET /api/v1/repos/alice/secret; body 200
+          echo "--- ls-remote anonimo do repo privado"; git ls-remote http://localhost:3000/alice/secret.git 2>&1 | head -3
+          hdr "carol com permissao read"
+          req alice PUT /api/v1/repos/alice/secret/collaborators/carol '{"permission":"read"}'; echo "(PUT collaborator)"
+          req carol GET /api/v1/repos/alice/secret; j '{full_name,permissions}'
+          git -c "http.extraHeader=$(ga carol)" clone -q http://localhost:3000/alice/secret.git "$W/sec-carol" 2>&1 | tail -1
+          git -C "$W/sec-carol" config http.extraHeader "$(ga carol)"
+          git -C "$W/sec-carol" config user.name carol; git -C "$W/sec-carol" config user.email carol@example.invalid
+          echo c > "$W/sec-carol/c.txt"; git -C "$W/sec-carol" add c.txt; git -C "$W/sec-carol" commit -q -m c
+          echo "--- push com read (esperado: recusa)"; git -C "$W/sec-carol" push origin HEAD:main 2>&1 | tail -3
+          req carol POST /api/v1/repos/alice/secret/issues '{"title":"leitor abre issue"}'; j '{number,state}'
+          hdr "carol promovida a write"
+          req alice PUT /api/v1/repos/alice/secret/collaborators/carol '{"permission":"write"}'; echo "(PUT collaborator)"
+          echo "--- push com write"; git -C "$W/sec-carol" push origin HEAD:main 2>&1 | tail -2
+          req alice GET /api/v1/repos/alice/secret/collaborators/carol/permission; j '{permission,role_name}'
+          hdr "organizacao e equipe"
+          req alice POST /api/v1/orgs '{"username":"acme","visibility":"private"}'; j '{id,username,visibility}'
+          req alice POST /api/v1/orgs/acme/teams '{"name":"devs","permission":"write","can_create_org_repo":false,"includes_all_repositories":true,"units":["repo.code","repo.issues","repo.pulls"]}'
+          j '{id,name,permission,units}'
+          TID=$(jq -r .id "$LAST")
+          req alice POST /api/v1/orgs/acme/repos '{"name":"r","auto_init":true,"private":true}'; j '{full_name,private}'
+          req alice PUT /api/v1/teams/$TID/members/dave; echo "(PUT membro)"
+          req alice GET /api/v1/teams/$TID/members; j '[.[]|.login]'
+          git -c "http.extraHeader=$(ga dave)" clone -q http://localhost:3000/acme/r.git "$W/acme-dave" 2>&1 | tail -1
+          git -C "$W/acme-dave" config http.extraHeader "$(ga dave)"
+          git -C "$W/acme-dave" config user.name dave; git -C "$W/acme-dave" config user.email dave@example.invalid
+          echo d > "$W/acme-dave/d.txt"; git -C "$W/acme-dave" add d.txt; git -C "$W/acme-dave" commit -q -m d
+          echo "--- push do membro da equipe write"; git -C "$W/acme-dave" push origin HEAD:main 2>&1 | tail -2
+          echo "--- nao-membro (bob) acessa o repo privado da org"; req bob GET /api/v1/repos/acme/r; body 200
+          hdr "usuario comum chama API de admin (esperado: 403)"
+          req bob GET /api/v1/admin/users; body 200
+          req adm GET /api/v1/admin/users; j '[.[]|.login]'
+          hdr "identidade: o que um terceiro enxerga de alice (email, avatar)"
+          req bob GET /api/v1/users/alice; j '{login,id,email,avatar_url,visibility,created}'
+          req "" GET /api/v1/users/alice; j '{login,email,avatar_url}'
+          hdr "chaves SSH e GPG cadastradas por usuario (listagem publica)"
+          req "" GET /api/v1/users/alice/keys; body 200
+          req "" GET /api/v1/users/alice/gpg_keys; body 200
+
+      - name: "06 assinaturas de commit e tag"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -p "$GNUPGHOME"; chmod 700 "$GNUPGHOME"
+          gen() { gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key "$1" ed25519 sign never 2>&1 | tail -1; }
+          fpr() { gpg --list-secret-keys --with-colons "$1" | awk -F: '/^fpr/{print $10; exit}'; }
+          ver() {
+            req alice GET "/api/v1/repos/alice/proj/git/commits/$1?stat=false&verification=true&files=false"
+            j '{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified,reason:.commit.verification.reason,signer:.commit.verification.signer.email}'
+          }
+          D="$W/sig"; git -c "http.extraHeader=$(ga alice)" clone -q http://localhost:3000/alice/proj.git "$D" 2>&1 | tail -1
+          git -C "$D" config http.extraHeader "$(ga alice)"; git -C "$D" config user.name alice; git -C "$D" config user.email alice@example.invalid
+          hdr "chave GPG de alice (uid = email ativado de alice)"
+          gen "alice <alice@example.invalid>"; FP=$(fpr alice@example.invalid); echo "fingerprint=$FP"
+          gpg --armor --export "$FP" > "$RUNNER_TEMP/alice.asc"
+          req alice POST /api/v1/user/gpg_keys "$(jq -n --rawfile k "$RUNNER_TEMP/alice.asc" '{armored_public_key:$k}')"
+          j '{id,key_id,emails:[.emails[]|{email,verified}],can_sign,can_certify}'
+          hdr "commit sem assinatura"
+          echo u >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" commit -q -m "sem assinatura"
+          S0=$(git -C "$D" rev-parse HEAD)
+          hdr "commit assinado com a chave cadastrada (GPG)"
+          echo g >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" -c user.signingkey="$FP" commit -q -S -m "assinado gpg"
+          S1=$(git -C "$D" rev-parse HEAD)
+          git -C "$D" log --show-signature -1 2>&1 | head -4
+          hdr "commit assinado com chave NAO cadastrada"
+          gen "alice2 <alice@example.invalid>" >/dev/null
+          FP2=$(fpr alice2); echo "fp2=$FP2 (diferente da cadastrada: $([ -n "$FP2" ] && [ "$FP2" != "$FP" ] && echo sim || echo NAO))"
+          echo n >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" -c user.signingkey="$FP2" commit -q -S -m "assinado chave nao cadastrada"
+          S2=$(git -C "$D" rev-parse HEAD)
+          hdr "commit assinado com chave cadastrada, autor E committer com email que nao e de ninguem"
+          echo m >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" -c user.email=outro@example.invalid -c user.signingkey="$FP" commit -q -S -m "email diferente (autor e committer)"
+          S3=$(git -C "$D" rev-parse HEAD)
+          hdr "commit assinado com chave cadastrada, so o COMMITTER com email diferente (autor = alice)"
+          echo m2 >> "$D/s.txt"; git -C "$D" add s.txt; GIT_COMMITTER_EMAIL=outro@example.invalid git -C "$D" -c user.signingkey="$FP" commit -q -S -m "email diferente so no committer"
+          S3b=$(git -C "$D" rev-parse HEAD)
+          hdr "commit assinado com SSH (chave SSH cadastrada na conta)"
+          ssh-keygen -q -t ed25519 -N '' -C alice@example.invalid -f "$RUNNER_TEMP/sshk"
+          req alice POST /api/v1/user/keys "$(jq -n --rawfile k "$RUNNER_TEMP/sshk.pub" '{title:"k1",key:$k}')"; j '{id,title,key_type,read_only,verified}'
+          echo s >> "$D/s.txt"; git -C "$D" add s.txt
+          git -C "$D" -c gpg.format=ssh -c user.signingkey="$RUNNER_TEMP/sshk" commit -q -S -m "assinado ssh"
+          S4=$(git -C "$D" rev-parse HEAD)
+          hdr "premissas dos commits (autor, committer, tem assinatura no objeto?)"
+          for pair in "S0 sem-assinatura" "S1 gpg-cadastrada" "S2 gpg-nao-cadastrada" "S3 email-diferente" "S3b email-so-committer" "S4 ssh-cadastrada"; do
+            set -- $pair; v="${!1}"
+            echo "$2 $(git -C "$D" log -1 --format='%h autor=%ae committer=%ce' "$v") assinatura_gpg=$(git -C "$D" cat-file -p "$v" | grep -c 'BEGIN PGP SIGNATURE') assinatura_ssh=$(git -C "$D" cat-file -p "$v" | grep -c 'BEGIN SSH SIGNATURE')"
+          done
+          G alice "$D" push origin HEAD:main | tail -2
+          sleep 2
+          for pair in "S0 sem-assinatura" "S1 gpg-cadastrada" "S2 gpg-nao-cadastrada" "S3 email-diferente" "S3b email-so-committer" "S4 ssh-cadastrada"; do
+            set -- $pair; v="${!1}"; echo "--- $2 ($v)"; ver "$v"
+          done
+          hdr "chave SSH: o servidor guarda um estado 'verificada'? (swagger + lista + pagina web)"
+          curl -sS -m 30 http://localhost:3000/swagger.v1.json -o "$RUNNER_TEMP/swagger-a.json"
+          jq -c '.definitions.PublicKey.properties|keys' "$RUNNER_TEMP/swagger-a.json"
+          jq -r '.paths|keys[]|select(test("verif|gpg_key|/user/keys"))' "$RUNNER_TEMP/swagger-a.json"
+          req alice GET /api/v1/user/keys; j '[.[]|{id,key_type,verified}]'
+          JA="$RUNNER_TEMP/jar-sig"; rm -f "$JA"
+          curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null "http://localhost:3000/user/login"
+          curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -w "login web de alice: HTTP %{http_code}\n" --data-urlencode "user_name=alice" --data-urlencode "password=$PW" "http://localhost:3000/user/login"
+          curl -sS -m 20 -b "$JA" -o "$RUNNER_TEMP/keys.html" -w "GET /user/settings/keys: HTTP %{http_code} bytes=%{size_download}\n" "http://localhost:3000/user/settings/keys"
+          echo "--- trechos da pagina sobre verificacao"
+          sed -E 's/<[^>]+>/ /g' "$RUNNER_TEMP/keys.html" | tr -s ' \n' ' ' | grep -oiE '.{120}(verif|ssh-keygen -Y).{200}' | head -6
+          echo "--- formularios e campos escondidos da pagina"
+          grep -oE '<form[^>]*>|<input[^>]*type="hidden"[^>]*>' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -30
+          echo "--- contexto bruto de verify no HTML"
+          grep -oiE '.{0,160}(verify|ssh-keygen -Y).{0,220}' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -12
+          hdr "chave SSH: verificar pelo fluxo da pagina (?verify_ssh=<fingerprint>), assinando o token que o servidor mostra"
+          KFP=$(jq -r '.[0].fingerprint' "$LAST")
+          curl -sS -m 20 -b "$JA" -c "$JA" -o "$RUNNER_TEMP/keys2.html" -w "GET ?verify_ssh=...: HTTP %{http_code} bytes=%{size_download}\n" \
+            "http://localhost:3000/user/settings/keys?verify_ssh=$(jq -rn --arg f "$KFP" '$f|@uri')"
+          sed -E 's/<[^>]+>/\n/g' "$RUNNER_TEMP/keys2.html" | python3 -I -c 'import sys,html; print(html.unescape(sys.stdin.read()))' > "$RUNNER_TEMP/keys2.txt"
+          grep -n -E "ssh-keygen -Y" "$RUNNER_TEMP/keys2.txt" | sed -E "s/echo -n '[^']{8,}'/echo -n '(token)'/" | head -4
+          TOK=$(grep -oE "echo -n '[^']+'" "$RUNNER_TEMP/keys2.txt" | head -1 | sed -E "s/^echo -n '(.*)'$/\1/")
+          NS=$(grep -oE 'ssh-keygen -Y sign -n [A-Za-z0-9_-]+' "$RUNNER_TEMP/keys2.txt" | head -1 | awk '{print $5}')
+          echo "token_encontrado=$([ -n "$TOK" ] && echo sim || echo NAO) namespace=$NS"
+          grep -oE '<input[^>]*name="(type|fingerprint|signature)"[^>]*>|<textarea[^>]*name="signature"[^>]*>' "$RUNNER_TEMP/keys2.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -8
+          if [ -n "$TOK" ]; then
+            SIG=$(printf '%s' "$TOK" | ssh-keygen -Y sign -n "${NS:-gitea}" -f "$RUNNER_TEMP/sshk" 2>/dev/null)
+            echo "assinatura gerada: $([ -n "$SIG" ] && echo sim || echo NAO)"
+            CSRF=$(grep -oE 'name="_csrf" value="[^"]+"' "$RUNNER_TEMP/keys2.html" | head -1 | sed -E 's/.*value="([^"]+)"/\1/')
+            echo "_csrf encontrado na pagina: $([ -n "$CSRF" ] && echo sim || echo NAO)"
+            curl -sS -m 20 -c "$JA" -b "$JA" -o "$RUNNER_TEMP/verify-resp.html" -w "POST verify_ssh (com _csrf): HTTP %{http_code} -> %{redirect_url}\n" \
+              --data-urlencode "_csrf=$CSRF" --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$KFP" --data-urlencode "signature=$SIG" \
+              "http://localhost:3000/user/settings/keys"
+            echo "--- mensagem (flash) da resposta ao POST"
+            sed -E 's/<[^>]+>/\n/g' "$RUNNER_TEMP/verify-resp.html" | python3 -I -c 'import sys,html; print(html.unescape(sys.stdin.read()))' | grep -v '^[[:space:]]*$' | grep -iE 'verif|invalid|error|fail|success|signature|token' | grep -v "echo -n\|ssh-keygen\|SET /p" | head -8 | cut -c1-240
+            echo "--- cabecalhos de resposta de um POST sem cookie de sessao (premissa sobre CSRF: o POST anterior foi aceito como sessao valida?)"
+            curl -sS -m 20 -o /dev/null -w "POST sem sessao: HTTP %{http_code} -> %{redirect_url}\n" --data-urlencode "type=verify_ssh" --data-urlencode "fingerprint=$KFP" --data-urlencode "signature=x" "http://localhost:3000/user/settings/keys"
+            req alice GET /api/v1/user/keys; j '[.[]|{id,key_type,verified}]'
+            echo "--- o mesmo commit assinado por SSH (S4) depois de verificar a chave:"; ver "$S4"
+          fi
+          hdr "tag anotada assinada (GPG)"
+          git -C "$D" -c user.signingkey="$FP" tag -s v1 -m "release 1" 2>&1 | tail -1
+          G alice "$D" push origin v1 | tail -1
+          req alice GET /api/v1/repos/alice/proj/tags/v1; j '{name,id,commit:.commit.sha[0:8]}'
+          TAGID=$(jq -r .id "$LAST")
+          req alice GET /api/v1/repos/alice/proj/git/tags/$TAGID; j '{tag,sha:.sha[0:8],verified:.verification.verified,reason:.verification.reason}'
+          hdr "branch com require_signed_commits"
+          G alice "$D" push origin HEAD:refs/heads/signed-only | tail -1
+          req alice POST /api/v1/repos/alice/proj/branch_protections '{"branch_name":"signed-only","rule_name":"signed-only","enable_push":true,"enable_push_whitelist":false,"require_signed_commits":true}'
+          j '{rule_name,require_signed_commits,enable_push}'
+          git -C "$D" checkout -q -b so origin/signed-only 2>&1 | tail -1
+          echo "u2" >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" commit -q -m "nao assinado em branch exigente"
+          echo "--- push de commit SEM assinatura (esperado: recusa)"; G alice "$D" push origin HEAD:signed-only | tail -4
+          git -C "$D" reset -q --hard origin/signed-only 2>&1 | tail -1
+          echo "u3" >> "$D/s.txt"; git -C "$D" add s.txt; git -C "$D" -c user.signingkey="$FP" commit -q -S -m "assinado em branch exigente"
+          echo "--- push de commit ASSINADO (esperado: aceita)"; G alice "$D" push origin HEAD:signed-only | tail -2
+          hdr "assinatura do proprio servidor (merge e commits criados pela web): configuracao"
+          docker exec fgA sh -c 'grep -n -A8 "^\[repository.signing\]" /data/gitea/conf/app.ini || echo "(secao [repository.signing] ausente do app.ini padrao)"'
+          req alice GET /api/v1/repos/alice/proj/signing-key.gpg; body 120
+          req "" GET /api/v1/signing-key.gpg; body 120
+
+      - name: "07 webhooks, migracao, UI e dependencias externas (A)"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          W="$RUNNER_TEMP/w"
+          hdr "webhook para um servidor local (ALLOWED_HOST_LIST=loopback nesta instancia)"
+          cat > "$RUNNER_TEMP/hook.py" <<'PYEOF'
+          import http.server, json, sys
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n = int(self.headers.get('Content-Length', 0)); b = self.rfile.read(n)
+                  try: keys = sorted(json.loads(b).keys())
+                  except Exception: keys = None
+                  h = {k: v for k, v in self.headers.items() if k.lower().startswith(('x-', 'content-type', 'user-agent'))}
+                  with open(sys.argv[1], 'a') as f: f.write(json.dumps({'path': self.path, 'headers': h, 'body_keys': keys}) + '\n')
+                  self.send_response(200); self.end_headers()
+              def log_message(self, *a): pass
+          http.server.HTTPServer(('127.0.0.1', 9000), H).serve_forever()
+          PYEOF
+          python3 -I "$RUNNER_TEMP/hook.py" "$RUNNER_TEMP/hook.log" &
+          HP=$!; sleep 1
+          req alice POST /api/v1/repos/alice/proj/hooks '{"type":"forgejo","active":true,"events":["push","issues"],"config":{"url":"http://127.0.0.1:9000/hook","content_type":"json","secret":"valor-de-teste"}}'
+          j '{id,type,events,active}'
+          if [ "$CODE" != 201 ]; then
+            echo "tipo forgejo recusado; tentando tipo gitea"
+            req alice POST /api/v1/repos/alice/proj/hooks '{"type":"gitea","active":true,"events":["push","issues"],"config":{"url":"http://127.0.0.1:9000/hook","content_type":"json","secret":"valor-de-teste"}}'
+            j '{id,type,events,active}'
+          fi
+          echo w >> "$W/alice/a.txt"; git -C "$W/alice" add a.txt; git -C "$W/alice" commit -q -m "dispara webhook"
+          git -C "$W/alice" pull -q --rebase origin main 2>&1 | tail -1
+          G alice "$W/alice" push origin main | tail -1
+          req alice POST /api/v1/repos/alice/proj/issues '{"title":"dispara webhook de issue"}'; j '{number}'
+          sleep 8
+          echo "--- entregas recebidas:"; cat "$RUNNER_TEMP/hook.log" 2>/dev/null || echo "(nenhuma entrega)"
+          kill $HP 2>/dev/null
+          hdr "migracao: importar do GitHub (repo publico Arven-Labs/trellis, so git)"
+          req alice POST /api/v1/repos/migrate '{"clone_addr":"https://github.com/Arven-Labs/trellis.git","repo_name":"trellis-import","service":"git","mirror":false,"private":false}'
+          j '{full_name,empty,size,mirror}'
+          echo "--- refs no Forgejo (importado) x refs no GitHub (origem), ordenadas:"
+          git ls-remote http://localhost:3000/alice/trellis-import.git 2>&1 | sort > "$RUNNER_TEMP/refs-fg.txt"
+          git ls-remote https://github.com/Arven-Labs/trellis.git 2>&1 | grep -v 'refs/pull/' | sort > "$RUNNER_TEMP/refs-gh.txt"
+          wc -l < "$RUNNER_TEMP/refs-fg.txt"; wc -l < "$RUNNER_TEMP/refs-gh.txt"
+          diff "$RUNNER_TEMP/refs-fg.txt" "$RUNNER_TEMP/refs-gh.txt" && echo "refs identicas"
+          hdr "migracao com issues e PRs do GitHub, sem token (1 tentativa)"
+          req alice POST /api/v1/repos/migrate '{"clone_addr":"https://github.com/Arven-Labs/trellis","repo_name":"trellis-import2","service":"github","issues":true,"pull_requests":true,"labels":true,"milestones":true,"releases":true}'
+          j '{full_name,empty,size,mirror,message}'
+          sleep 15
+          req alice GET /api/v1/repos/alice/trellis-import2; j '{full_name,empty,size,open_issues_count,open_pr_counter,release_counter}'
+          req alice GET '/api/v1/repos/alice/trellis-import2/issues?state=all&type=issues'; echo "issues importadas=$(jq 'length' "$LAST" 2>/dev/null)"
+          req alice GET '/api/v1/repos/alice/trellis-import2/pulls?state=all'; echo "PRs importados=$(jq 'length' "$LAST" 2>/dev/null)"
+          echo "--- origem no GitHub (API publica, sem token): PRs e issues do repo"
+          curl -sS -m 20 "https://api.github.com/repos/Arven-Labs/trellis/pulls?state=all&per_page=100" | jq 'length'
+          curl -sS -m 20 "https://api.github.com/repos/Arven-Labs/trellis/issues?state=all&per_page=100" | jq 'length'
+          echo "--- log da instancia sobre migracao"; docker logs fgA 2>&1 | grep -iE 'migrat|github' | cut -c1-300 | tail -8
+          hdr "pagina anonima: hosts externos referenciados no HTML (src/href/content/url/@import)"
+          for p in / /user/login /explore/repos /alice/proj /alice/proj/issues /alice/proj/pulls /alice/proj/src/branch/main; do
+            curl -sS -m 30 -L "http://localhost:3000$p" -o "$RUNNER_TEMP/page.html" -w "GET $p HTTP %{http_code} bytes=%{size_download}\n"
+            grep -oE '(src|href|content|action|data-[a-z-]+)="https?://[^"/]+|url\(https?://[^)/]+|@import +"https?://[^"/]+' "$RUNNER_TEMP/page.html" \
+              | sed -E 's#^([a-z-]+)="(https?://)#\1 \2#; s#^(url\()#url #; s#^(@import +")#import #' | grep -v ' http://localhost' | sort | uniq -c | sed 's/^/    externo (atributo host): /'
+          done
+          hdr "licencas de terceiros embutidas"
+          curl -sS -m 30 "http://localhost:3000/assets/licenses.txt" -o "$RUNNER_TEMP/lic3.txt" -w "GET /assets/licenses.txt HTTP %{http_code} bytes=%{size_download}\n"
+          head -c 400 "$RUNNER_TEMP/lic3.txt"; echo
+          hdr "API: tamanho da superficie (swagger) e configuracoes"
+          curl -sS -m 30 http://localhost:3000/swagger.v1.json -o "$RUNNER_TEMP/swagger.json" -w "GET /swagger.v1.json HTTP %{http_code}\n"
+          jq -c '{versao:.info.version, caminhos:(.paths|length), operacoes:([.paths[]|keys[]]|length)}' "$RUNNER_TEMP/swagger.json"
+          req "" GET /api/v1/settings/api; body 300
+          req "" GET /api/v1/settings/repository; body 400
+          req "" GET /api/v1/settings/ui; body 300
+          hdr "Actions (CI embutido): configuracao padrao"
+          docker exec fgA sh -c 'grep -n -A4 "^\[actions\]" /data/gitea/conf/app.ini || echo "(sem secao [actions] no app.ini gerado)"'
+          req alice GET /api/v1/repos/alice/proj/actions/runs; body 200
+          req adm GET /api/v1/admin/runners; body 200
+
+      - name: "07b assinatura de commits feita pelo proprio servidor (SSH)"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          S="$RUNNER_TEMP/data-fgS"; mkdir -p "$S"
+          ssh-keygen -q -t ed25519 -N '' -C instancia-teste -f "$S/signing"
+          hdr "subir S (3004), parar, acrescentar [repository.signing] ao app.ini, subir de novo"
+          start fgS 3004
+          docker stop -t 30 fgS >/dev/null
+          cat >> "$S/gitea/conf/app.ini" <<'INIEOF'
+
+          [repository.signing]
+          FORMAT = ssh
+          SIGNING_KEY = /data/signing.pub
+          SIGNING_NAME = Instancia de teste
+          SIGNING_EMAIL = noreply@localhost.invalid
+          INITIAL_COMMIT = always
+          CRUD_ACTIONS = always
+          WIKI = always
+          MERGES = always
+          INIEOF
+          grep -n -A9 '^\[repository.signing\]' "$S/gitea/conf/app.ini"
+          docker start fgS >/dev/null
+          for i in $(seq 1 30); do c=$(curl -s -o /dev/null -m 3 -w '%{http_code}' http://localhost:3004/api/healthz); [ "$c" = 200 ] && break; sleep 2; done; echo "S de volta (healthz=$c)"
+          CT=fgS dx admin user create --username alice --password "$PW" --email alice@example.invalid --must-change-password=false
+          export BASE=http://localhost:3004
+          hdr "chave publica de assinatura exposta pelo servidor"
+          req "" GET /api/v1/signing-key.gpg; body 200
+          req "" GET /api/v1/signing-key.pub; body 200
+          hdr "commit inicial (auto_init) assinado pelo servidor?"
+          req alice POST /api/v1/user/repos '{"name":"s","auto_init":true}'; j '{full_name}'
+          req alice GET '/api/v1/repos/alice/s/commits?limit=3&stat=false&verification=true&files=false'
+          j '[.[]|{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified,reason:.commit.verification.reason,signer:.commit.verification.signer.email,committer:.commit.committer.email}]'
+          hdr "commit criado pela API de conteudo (CRUD) e merge de PR"
+          req alice POST /api/v1/repos/alice/s/contents/novo.txt "{\"content\":\"$(printf 'ola' | base64 -w0)\",\"message\":\"crud via API\",\"new_branch\":\"b1\"}"; j '{commit:{sha:.commit.sha[0:8],verified:.commit.verification.verified,reason:.commit.verification.reason}}'
+          req alice POST /api/v1/repos/alice/s/pulls '{"title":"pr s","head":"b1","base":"main"}'; j '{number}'
+          sleep 4
+          req alice POST /api/v1/repos/alice/s/pulls/1/merge '{"Do":"merge"}'; body 200
+          req alice GET '/api/v1/repos/alice/s/commits?limit=4&stat=false&verification=true&files=false'
+          j '[.[]|{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified,reason:.commit.verification.reason}]'
+          echo "--- o que o git local diz da assinatura do ultimo commit (clone anonimo, ssh-keygen allowed_signers com a chave da instancia)"
+          git clone -q http://localhost:3004/alice/s.git "$RUNNER_TEMP/w/s" 2>&1 | tail -1
+          echo "instancia $(cut -d' ' -f1,2 "$S/signing.pub")" > "$RUNNER_TEMP/allowed"
+          git -C "$RUNNER_TEMP/w/s" -c gpg.ssh.allowedSignersFile="$RUNNER_TEMP/allowed" log -4 --format='%h %G? %GS | %s' 2>&1
+
+      - name: "08 federacao (ForgeFed/ActivityPub)"
+        timeout-minutes: 10
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          hdr "subir F1 (3001, federacao ligada, assinatura exigida) e F2 (3002, ligada, assinatura NAO exigida)"
+          start fgF1 3001 -e FORGEJO__federation__ENABLED=true -e FORGEJO__federation__INSECURE_ALLOW_INVALID_HOSTS=true
+          start fgF2 3002 -e FORGEJO__federation__ENABLED=true -e FORGEJO__federation__INSECURE_ALLOW_INVALID_HOSTS=true -e FORGEJO__federation__SIGNATURE_ENFORCED=false
+          for c in fgF1 fgF2; do
+            CT=$c dx admin user create --username alice --password "$PW" --email alice@example.invalid --must-change-password=false
+            CT=$c dx admin user create --admin --username adm --password "$PW" --email adm@example.invalid --must-change-password=false
+          done
+          for P in 3001 3002; do
+            BASE=http://localhost:$P req alice POST /api/v1/user/repos '{"name":"frepo","auto_init":true}'; j '{id,full_name}'
+          done
+          hdr "rotas de federacao no swagger de cada instancia"
+          for P in 3000 3001 3002; do
+            curl -sS -m 30 "http://localhost:$P/swagger.v1.json" -o "$RUNNER_TEMP/sw$P.json"
+            echo "--- porta $P"; jq -r '.paths | keys[]' "$RUNNER_TEMP/sw$P.json" | grep -iE 'activitypub|federat|follow|nodeinfo|inbox|outbox'
+          done
+          for P in 3000 3001 3002; do
+            B=http://localhost:$P
+            hdr "sondas na porta $P (3000 = instancia A, federacao DESLIGADA por padrao)"
+            for path in /.well-known/nodeinfo /api/v1/nodeinfo "/.well-known/webfinger?resource=acct:alice@localhost:$P" /.well-known/host-meta; do
+              c=$(curl -sS -m 20 -o "$LAST" -w '%{http_code} %{content_type}' -H 'Accept: application/jrd+json, application/json' "$B$path")
+              echo "HTTP $c  GET $path"; head -c 450 "$LAST"; echo
+            done
+            UID_A=$(curl -s "$B/api/v1/users/alice" | jq -r .id)
+            RID=$(curl -s "$B/api/v1/repos/alice/$([ "$P" = 3000 ] && echo proj || echo frepo)" | jq -r .id)
+            echo "alice id=$UID_A repo id=$RID"
+            for path in "/api/v1/activitypub/user-id/$UID_A" "/api/v1/activitypub/user-id/$UID_A/outbox" "/api/v1/activitypub/user-id/$UID_A/inbox" "/api/v1/activitypub/repository-id/$RID" "/api/v1/activitypub/actor"; do
+              c=$(curl -sS -m 20 -o "$LAST" -w '%{http_code} %{content_type}' -H 'Accept: application/activity+json' "$B$path")
+              echo "HTTP $c  GET $path (Accept: activity+json)"; head -c 700 "$LAST"; echo
+            done
+          done
+          hdr "seguir usuario remoto: o que o swagger diz de /user/activitypub/follow (F1)"
+          jq -c '.paths["/user/activitypub/follow"]' "$RUNNER_TEMP/sw3001.json" | head -c 1500; echo
+          REF=$(jq -r '.paths["/user/activitypub/follow"].post.parameters[]?|select(.in=="body")|.schema["$ref"]' "$RUNNER_TEMP/sw3001.json" | sed 's#.*/##')
+          echo "definicao do corpo: $REF"
+          jq -c --arg r "$REF" '.definitions[$r]' "$RUNNER_TEMP/sw3001.json" | head -c 800; echo
+          KEY=$(jq -r --arg r "$REF" '.definitions[$r].properties|keys[0]' "$RUNNER_TEMP/sw3001.json")
+          echo "primeira propriedade do corpo: $KEY"
+          hdr "alice@F1 segue alice@F2 (tentativas pela API; F2 = http://localhost:3002)"
+          if [ -n "$KEY" ] && [ "$KEY" != null ]; then
+            for t in "alice@localhost:3002" "@alice@localhost:3002" "http://localhost:3002/api/v1/activitypub/user-id/1"; do
+              echo "--- alvo: $t"
+              BASE=http://localhost:3001 req alice POST /api/v1/user/activitypub/follow "$(jq -n --arg k "$KEY" --arg t "$t" '{($k):$t}')"; body 500
+            done
+          fi
+          for t in "alice@localhost:3002"; do
+            echo "--- PUT /user/following/$t (rota classica de seguir)"
+            BASE=http://localhost:3001 req alice PUT "/api/v1/user/following/$t"; body 300
+          done
+          sleep 5
+          BASE=http://localhost:3001 req alice GET /api/v1/user/following; j '[.[]|{login,id}]'
+          BASE=http://localhost:3002 req alice GET /api/v1/users/alice/followers; j '[.[]|.login]'
+          BASE=http://localhost:3002 req alice GET /api/v1/users/alice/following; j '[.[]|.login]'
+          hdr "atividade em F2 depois do follow: alice@F2 abre issue; outbox de F2 (sem assinatura exigida) e tabelas de federacao nos bancos"
+          BASE=http://localhost:3002 req alice POST /api/v1/repos/alice/frepo/issues '{"title":"atividade federada","body":"x"}'; j '{number}'
+          sleep 8
+          curl -sS -m 20 -H 'Accept: application/activity+json' http://localhost:3002/api/v1/activitypub/user-id/1/outbox -o "$LAST" -w "outbox F2 HTTP %{http_code}\n"
+          j '{totalItems,tipos:[(.orderedItems // .items // [])[]|.type]}'
+          for n in 1 2; do
+            DB="$RUNNER_TEMP/data-fgF$n/gitea/gitea.db"; CP="$RUNNER_TEMP/dbcopy$n"; rm -rf "$CP"; mkdir -p "$CP"
+            cp "$DB"* "$CP"/ 2>&1 | head -2
+            echo "=== banco de F$n: tabelas com feder/follow no nome"
+            TABS=$(sqlite3 "$CP/gitea.db" ".tables" 2>&1 | tr -s ' ' '\n' | grep -iE 'feder|follow')
+            echo "$TABS"
+            for t in $TABS; do echo "--- $t (linhas: $(sqlite3 "$CP/gitea.db" "select count(*) from $t" 2>&1))"; sqlite3 -header "$CP/gitea.db" "select * from $t limit 5" 2>&1 | cut -c1-260; done
+          done
+          echo "--- log de F1 e F2 sobre activitypub/federation (ultimas linhas)"
+          for c in fgF1 fgF2; do echo "[$c]"; docker logs "$c" 2>&1 | grep -iE 'activitypub|federat|inbox|webfinger' | tail -8; done
+
+      - name: "09 login externo OIDC (A como IdP, C como consumidor)"
+        timeout-minutes: 10
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          IDP=http://localhost:3000; RP=http://localhost:3003
+          hdr "A como provedor OIDC: descoberta"
+          curl -sS -m 20 "$IDP/.well-known/openid-configuration" -o "$LAST" -w "GET /.well-known/openid-configuration HTTP %{http_code}\n"
+          j '{issuer,authorization_endpoint,token_endpoint,userinfo_endpoint,jwks_uri,scopes_supported,response_types_supported,id_token_signing_alg_values_supported,claims_supported,code_challenge_methods_supported}' 1500
+          hdr "aplicativo OAuth2 em A (alice) para C"
+          req alice POST /api/v1/user/applications/oauth2 "$(jq -n --arg r "$RP/user/oauth2/idpA/callback" '{name:"rp",redirect_uris:[$r],confidential_client:true}')"
+          CID=$(jq -r .client_id "$LAST"); CSEC=$(jq -r .client_secret "$LAST"); echo "::add-mask::$CSEC"; echo "::add-mask::$CID"
+          j '{name,redirect_uris,confidential_client,has_id:(.client_id!=null),has_secret:(.client_secret!=null)}'
+          hdr "subir C (3003) com auto-registro OAuth2 e registrar A como fonte OIDC"
+          start fgC 3003 -e FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION=true
+          CT=fgC dx admin user create --admin --username adm --password "$PW" --email adm@example.invalid --must-change-password=false
+          CT=fgC dx admin auth add-oauth --name idpA --provider openidConnect --key "$CID" --secret "$CSEC" \
+            --auto-discover-url "$IDP/.well-known/openid-configuration" --scopes openid --scopes email --scopes profile
+          CT=fgC dx admin auth list
+          hdr "C: pagina de login lista a fonte?"
+          curl -sS -m 20 "$RP/user/login" | grep -oiE 'oauth2/[A-Za-z0-9_-]+|Sign in with[^<]*|openid[^<"]*' | sort -u | head
+          hdr "fluxo completo por curl (cookies separados)"
+          JA="$RUNNER_TEMP/jar-idp"; JC="$RUNNER_TEMP/jar-rp"; rm -f "$JA" "$JC"
+          LOC=$(curl -sS -m 30 -c "$JC" -b "$JC" -o /dev/null -D - "$RP/user/oauth2/idpA" | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r')
+          echo "1) C redireciona para (sem query): ${LOC%%\?*}"
+          echo "   parametros presentes: $(printf '%s' "${LOC#*\?}" | tr '&' '\n' | cut -d= -f1 | tr '\n' ' ')"
+          CS=$(curl -sS -m 20 -c "$JA" -b "$JA" "$IDP/user/login" | grep -oE 'name="_csrf" value="[^"]+"' | head -1 | sed -E 's/.*value="([^"]+)"/\1/')
+          echo "   csrf login em A obtido: $([ -n "$CS" ] && echo sim || echo NAO)"
+          curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -w "2) login de alice em A: HTTP %{http_code} -> %{redirect_url}\n" \
+            --data-urlencode "_csrf=$CS" --data-urlencode "user_name=alice" --data-urlencode "password=$PW" "$IDP/user/login"
+          curl -sS -m 20 -c "$JA" -b "$JA" -o "$RUNNER_TEMP/auth.html" -w "3) tela de autorizacao em A: HTTP %{http_code}\n" "$LOC"
+          hv() { grep -oE "name=\"$1\" value=\"[^\"]*\"" "$RUNNER_TEMP/auth.html" | head -1 | sed -E 's/.*value="([^"]*)"/\1/; s/&amp;/\&/g; s/&#43;/+/g'; }
+          echo "   campos do formulario: $(grep -oE '<input[^>]*type="hidden"[^>]*name="[^"]+"' "$RUNNER_TEMP/auth.html" | grep -oE 'name="[^"]+"' | tr '\n' ' ')"
+          GL=$(curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -D - \
+            --data-urlencode "_csrf=$(hv _csrf)" --data-urlencode "client_id=$(hv client_id)" --data-urlencode "state=$(hv state)" \
+            --data-urlencode "scope=$(hv scope)" --data-urlencode "nonce=$(hv nonce)" --data-urlencode "redirect_uri=$(hv redirect_uri)" \
+            --data-urlencode "granted=true" "$IDP/login/oauth/grant" | awk 'tolower($1)=="location:"{print $2}' | tr -d '\r')
+          echo "4) A (grant) redireciona para (sem query): ${GL%%\?*}"
+          echo "   parametros presentes: $(printf '%s' "${GL#*\?}" | tr '&' '\n' | cut -d= -f1 | tr '\n' ' ')"
+          CB=$(curl -sS -m 30 -c "$JC" -b "$JC" -o /dev/null -D - "$GL" | tr -d '\r')
+          echo "5) callback em C: $(printf '%s' "$CB" | head -1) | $(printf '%s' "$CB" | awk 'tolower($1)=="location:"{print "Location: " $2}')"
+          curl -sS -m 20 -b "$JC" -o /dev/null -w "6) C /user/settings com a sessao criada: HTTP %{http_code} (200 = logada; 303 = nao)\n" "$RP/user/settings"
+          BASE=$RP req adm GET /api/v1/admin/users; j '[.[]|{login,email,login_name,source_id,prohibit_login}]'
+          CT=fgC dx admin auth list
+          echo "--- log de C (oauth/erros; codigo de autorizacao mascarado)"; docker logs fgC 2>&1 | grep -iE 'oauth|oidc|openid|error' | sed -E 's/code=[^& ]+/code=***/' | tail -8
+
+      - name: "10 sem rede externa (instancia E em rede interna do docker)"
+        timeout-minutes: 8
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          docker network create --internal fgint
+          hdr "subir E em rede --internal (sem rota para fora)"
+          mkdir -p "$RUNNER_TEMP/data-fgE"
+          docker run -d --name fgE --network fgint -e USER_UID="$(id -u)" -e USER_GID="$(id -g)" \
+            -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__server__DISABLE_SSH=true \
+            -e FORGEJO__server__ROOT_URL=http://localhost:3000/ -e FORGEJO__database__DB_TYPE=sqlite3 \
+            -v "$RUNNER_TEMP/data-fgE:/data" "$IMG" >/dev/null
+          for i in $(seq 1 60); do
+            c=$(docker exec fgE sh -c 'curl -s -o /dev/null -m 3 -w "%{http_code}" http://localhost:3000/api/healthz' 2>/dev/null)
+            if [ "$c" = 200 ]; then echo "E pronto em ~$((i * 2))s"; break; fi; sleep 2
+          done
+          echo "--- premissa: a rede e de fato isolada (saida para a internet deve FALHAR)"
+          docker exec fgE sh -c 'curl -sS -m 6 -o /dev/null -w "HTTP %{http_code}\n" https://example.com; echo "exit curl externo=$?"' 2>&1
+          docker exec fgE sh -c 'curl -sS -m 6 -o /dev/null -w "HTTP %{http_code}\n" https://codeberg.org; echo "exit curl codeberg=$?"' 2>&1
+          echo "--- ferramentas dentro da imagem"; docker exec fgE sh -c 'command -v curl git'
+          CT=fgE dx admin user create --username alice --password "$PW" --email alice@example.invalid --must-change-password=false
+          hdr "criar repo, clonar, commitar e empurrar tudo dentro da rede isolada"
+          docker exec -e PW="$PW" fgE sh -c '
+            curl -sS -m 30 -u "alice:$PW" -H "Content-Type: application/json" -d "{\"name\":\"off\",\"auto_init\":true}" -o /tmp/r.json -w "criar repo HTTP %{http_code}\n" http://localhost:3000/api/v1/user/repos
+            cd /tmp && rm -rf off && git clone -q "http://alice:$PW@localhost:3000/alice/off.git" off && cd off &&
+            git -c user.name=alice -c user.email=alice@example.invalid commit -q --allow-empty -m offline &&
+            git push -q origin HEAD:main && echo "push HTTP ok" && git log --oneline | head -3
+            curl -sS -m 30 -u "alice:$PW" -H "Content-Type: application/json" -d "{\"title\":\"issue offline\"}" -o /dev/null -w "criar issue HTTP %{http_code}\n" http://localhost:3000/api/v1/repos/alice/off/issues
+            curl -sS -m 30 -u "alice:$PW" http://localhost:3000/api/v1/users/alice | head -c 400; echo
+          ' 2>&1 | sed "s#$PW#***#g"
+          hdr "hosts externos no HTML servido pela instancia isolada"
+          for p in / /user/login /alice/off /alice/off/issues; do
+            docker exec fgE sh -c "curl -sS -m 20 -L http://localhost:3000$p -o /tmp/p.html -w 'GET $p HTTP %{http_code} bytes=%{size_download}\n'; grep -oE '(src|href|content|action)=\"https?://[^\"/]+' /tmp/p.html | sed -E 's#.*(https?://)#\1#' | grep -v '^http://localhost' | sort | uniq -c | sed 's/^/    externo: /'"
+          done
+          sleep 25
+          hdr "log de E apos 25 s ocioso: tentativas de rede que falharam?"
+          docker logs fgE 2>&1 | grep -iE 'dial|lookup|timeout|no such host|unreachable|connection refused|update|check' | head -15
+          echo "(fim do grep; vazio = nenhuma linha casou)"
+
+      - name: "11 backup e restauracao"
+        timeout-minutes: 10
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          hdr "estado de referencia em A"
+          REF=$(git ls-remote http://localhost:3000/alice/proj.git refs/heads/main | cut -f1); echo "HEAD main de alice/proj = $REF"
+          req alice GET '/api/v1/repos/alice/proj/issues?state=all&type=issues&limit=50'; echo "issues=$(jq length "$LAST")"
+          req alice GET '/api/v1/repos/alice/proj/pulls?state=all'; echo "pulls=$(jq length "$LAST")"
+          req alice GET /api/v1/user/gpg_keys; echo "gpg_keys=$(jq length "$LAST")"
+          req alice GET /api/v1/repos/alice/proj/hooks; echo "hooks=$(jq length "$LAST")"
+          hdr "forgejo dump com o servico ligado (o doc recomenda desligar: isto mede o comando, nao a consistencia)"
+          docker exec -u git fgA sh -c 'cd /tmp && forgejo dump -f /tmp/dump.zip -V 2>&1 | tail -12; ls -la /tmp/dump.zip'
+          docker cp fgA:/tmp/dump.zip "$RUNNER_TEMP/dump.zip"
+          echo "--- conteudo do zip (2 niveis)"; unzip -Z1 "$RUNNER_TEMP/dump.zip" | awk -F/ '{print $1 "/" $2}' | sort | uniq -c | sort -rn | head -15
+          hdr "backup por copia da pasta /data com o servico PARADO (procedimento do doc)"
+          docker stop -t 60 fgA
+          sudo du -sh "$RUNNER_TEMP/data-fgA"
+          sudo cp -a "$RUNNER_TEMP/data-fgA" "$RUNNER_TEMP/data-fgR"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/data-fgR"
+          echo "app.ini preservado na copia: $(ls "$RUNNER_TEMP/data-fgR/gitea/conf/app.ini" 2>&1)"
+          hdr "restaurar em instancia nova (fgR) a partir da copia"
+          docker rm fgA >/dev/null
+          start fgR 3000 -e FORGEJO__repository__ENABLE_PUSH_CREATE_USER=true -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback
+          NEW=$(git ls-remote http://localhost:3000/alice/proj.git refs/heads/main | cut -f1); echo "HEAD main restaurado = $NEW  (igual ao original: $([ "$NEW" = "$REF" ] && echo sim || echo NAO))"
+          req alice GET /api/v1/user; j '{login,email}'
+          req alice GET '/api/v1/repos/alice/proj/issues?state=all&type=issues&limit=50'; echo "issues=$(jq length "$LAST")"
+          req alice GET '/api/v1/repos/alice/proj/pulls?state=all'; echo "pulls=$(jq length "$LAST")"
+          req alice GET /api/v1/user/gpg_keys; echo "gpg_keys=$(jq length "$LAST")"
+          req alice GET /api/v1/repos/alice/proj/hooks; echo "hooks=$(jq length "$LAST")"
+          req alice GET /api/v1/repos/alice/proj/pulls/1; j '{state,merged}'
+          req alice GET '/api/v1/repos/alice/proj/commits?limit=8&stat=false&verification=true&files=false'
+          j '[.[]|{sha:.sha[0:8],msg:.commit.message,verified:.commit.verification.verified}]'
+          echo "--- git fsck do repo restaurado (clone novo)"
+          git clone -q http://localhost:3000/alice/proj.git "$RUNNER_TEMP/w/restored" 2>&1 | tail -1
+          git -C "$RUNNER_TEMP/w/restored" fsck > "$RUNNER_TEMP/fsck.txt" 2>&1; echo "fsck exit=$?"; tail -3 "$RUNNER_TEMP/fsck.txt"
+          echo "--- segredo SECRET_KEY: presente no app.ini restaurado? (so a presenca, nunca o valor)"
+          docker exec fgR sh -c 'grep -c "^SECRET_KEY" /data/gitea/conf/app.ini'
+
+      - name: "99 logs de erro e limpeza"
+        if: always()
+        timeout-minutes: 3
+        run: |
+          for c in $(docker ps -a --format '{{.Names}}'); do
+            echo "== $c: linhas com ERROR/PANIC nos logs: $(docker logs "$c" 2>&1 | grep -ciE 'error|panic|fatal')"
+            docker logs "$c" 2>&1 | grep -iE 'panic|fatal' | head -3
+          done
+          docker rm -f $(docker ps -aq) >/dev/null 2>&1; docker network rm fgint >/dev/null 2>&1; echo limpo

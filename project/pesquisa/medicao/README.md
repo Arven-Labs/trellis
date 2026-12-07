@@ -1,0 +1,16 @@
+# Roteiros de medição da Etapa 1
+
+Os três arquivos `.yml` desta pasta são os workflows que mediram as bases descritas em `../gitea.md`, `../radicle.md` e `../forgejo.md`. Estão aqui só para registrar **como** cada número foi obtido e permitir repetir a medição.
+
+- **Não rodam aqui.** O GitHub só executa workflows em `.github/workflows/`. Os comentários de cabeçalho dizem "vive só na branch `mut/medicao-*`"; isso era verdade na medição, e hoje eles estão nesta pasta, inertes.
+- **Cópia fiel** do arquivo na ponta de cada branch de medição, sem edição:
+
+| Arquivo | Branch de origem | PR de medição | Run que sustenta o relatório |
+|---|---|---|---|
+| `medicao-gitea.yml` | `mut/medicao-gitea` | #4 | 47905913014 (head `8205e61`) |
+| `medicao-radicle.yml` | `mut/medicao-radicle` | #2 | 47905467251 (R2, head `ccd7043`); diagnóstico em 47906439671 (R3) |
+| `medicao-forgejo.yml` | `mut/medicao-forgejo` | #3 | 47908921147 (R5) e 47910294857 (R6, head `5bfa546`) |
+
+- **Para repetir**, copie o arquivo para `.github/workflows/` numa branch descartável `mut/medicao-<base>` e abra um PR rascunho "NÃO MESCLAR" (o gatilho é `pull_request`). Mudar CI pede confirmação do dono (`AGENTS.md` §4 do workspace).
+- No `medicao-gitea.yml`, os 11 passos têm `continue-on-error: true` (linhas 23, 149, 190, 226, 269, 296, 345, 439, 515, 601, 668): a cor do passo não prova nada, a prova é o texto do log. Os de Radicle e Forgejo não têm essa chave (contei 0 ocorrências), mas o relatório de cada um também se apoia no texto do log, não na cor.
+- Senhas e tokens são gerados no próprio job e mascarados. Os endereços `example.org` e `example.invalid` são de teste.
