@@ -1,0 +1,416 @@
+name: Medicao Radicle (NAO MESCLAR)
+
+# Branch descartavel de medicao (trellis, investigacao do Radicle). Nunca entra na main.
+# Instala o binario oficial, verifica checksum e assinatura, sobe nos Radicle em loopback
+# (rede "test", sem seed nodes publicos) e mede os fluxos do SPEC 7 Etapa 1.
+# Chaves geradas aqui sao descartaveis e nunca sao impressas.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medicao:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Contexto
+        timeout-minutes: 2
+        run: |
+          date -u
+          echo "head sha do PR: $HEAD_SHA"
+          echo "GITHUB_SHA (merge): $GITHUB_SHA"
+          git --version
+          ssh -V
+          jq --version
+          cat /etc/os-release | head -3
+          nproc
+          echo "latest.json (ponteiro oficial):"
+          curl -sS -m 20 https://files.radicle.dev/releases/latest/radicle.json; echo
+
+      - name: Instalar o binario oficial (manual, com checksum e assinatura)
+        timeout-minutes: 6
+        run: |
+          set +e; set -u
+          V=1.10.3
+          T=x86_64-unknown-linux-musl
+          D="$RUNNER_TEMP/dl"; mkdir -p "$D"; cd "$D"
+          A="radicle-$V-$T.tar.xz"
+          BASE="https://files.radicle.dev/releases/$V"
+          dl() {
+            for i in 1 2; do
+              if curl --proto '=https' --fail --tlsv1.2 -sS -L -o "$2" "$1"; then
+                echo "download ok (tentativa $i): $1"; return 0
+              fi
+              echo "download FALHOU (tentativa $i): $1"; sleep 5
+            done
+            return 1
+          }
+          dl "$BASE/$A" "$A"
+          dl "$BASE/$A.sig" "$A.sig"
+          dl "$BASE/$A.sha256" "$A.sha256"
+          ls -l
+          echo "== sha256 calculado:"; sha256sum "$A"
+          echo "== sha256 publicado:"; cat "$A.sha256"
+          echo "== sha256sum -c:"; sha256sum -c "$A.sha256"; echo "exit=$?"
+          echo "== assinatura, como na pagina de download (check-novalidate):"
+          ssh-keygen -Y check-novalidate -n file -s "$A.sig" < "$A"; echo "exit=$?"
+          echo "== assinatura contra as chaves listadas na pagina de download (verify com allowed signers):"
+          printf 'radicle ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL460KIEccS4881p7PPpiiQBsxF+H5tgC6De6crw9rbU\nradicle ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEFsaRqAJ1r6bBFwlcWzJKN7DdjItQDumCNc0wqw6Dvk\n' > signers
+          ssh-keygen -Y verify -f signers -I radicle -n file -s "$A.sig" < "$A"; echo "exit=$?"
+          echo "== controle negativo: arquivo adulterado (1 byte a mais) deve falhar:"
+          cp "$A" bad.tar.xz; printf 'x' >> bad.tar.xz
+          ssh-keygen -Y verify -f signers -I radicle -n file -s "$A.sig" < bad.tar.xz; echo "exit (esperado != 0)=$?"
+          echo "$(cut -d' ' -f1 "$A.sha256")  bad.tar.xz" | sha256sum -c -; echo "exit sha256 (esperado != 0)=$?"
+          echo "== conteudo do tarball:"
+          tar -tJf "$A" | head -60
+          mkdir -p "$RUNNER_TEMP/rad-manual"
+          tar -xJf "$A" --strip-components=1 -C "$RUNNER_TEMP/rad-manual"
+          ls -l "$RUNNER_TEMP/rad-manual/bin"
+          export PATH="$RUNNER_TEMP/rad-manual/bin:$PATH"
+          echo "$RUNNER_TEMP/rad-manual/bin" >> "$GITHUB_PATH"
+          echo "== versoes:"
+          rad --version
+          radicle-node --version
+          git-remote-rad --version 2>&1 | head -3
+          file "$RUNNER_TEMP/rad-manual/bin/rad" || true
+          echo "== licencas no tarball:"
+          tar -tJf "$A" | grep -iE 'licen|copying' || echo "(nenhum arquivo de licenca listado no tarball)"
+
+      - name: Instalar pelo script oficial (versao fixa) e comparar com a instalacao manual
+        timeout-minutes: 6
+        run: |
+          set +e; set -u
+          cd "$RUNNER_TEMP"
+          curl -sSLf https://radicle.dev/install -o install.sh; echo "download install.sh exit=$?"
+          sha256sum install.sh
+          grep -n 'ssh-ed25519' install.sh | cut -c1-140
+          sh install.sh --prefix="$RUNNER_TEMP/rad-installer" --no-modify-path --version=1.10.3; echo "install.sh exit=$?"
+          ls -l "$RUNNER_TEMP/rad-installer/bin"
+          sha256sum "$RUNNER_TEMP/rad-installer/bin/"* "$RUNNER_TEMP/rad-manual/bin/"* | sort
+          "$RUNNER_TEMP/rad-installer/bin/rad" --version
+
+      - name: Medicao
+        timeout-minutes: 25
+        run: |
+          set +e; set -u
+          export PATH="$RUNNER_TEMP/rad-manual/bin:$PATH"
+          export EDITOR=/bin/false TERM=dumb
+          ROOT="$RUNNER_TEMP/m"; mkdir -p "$ROOT"
+          PASS="$(openssl rand -hex 16)"
+          echo "::add-mask::$PASS"
+          export GIT_CONFIG_GLOBAL="$ROOT/gitconfig" GIT_CONFIG_SYSTEM=/dev/null
+          git config --global init.defaultBranch main
+          git config --global advice.detachedHead false
+          git config --global protocol.file.allow always
+
+          as() { local who="$1" dir="$2"; shift 2
+            ( export RAD_HOME="$ROOT/$who/home" RAD_PASSPHRASE="$PASS" \
+                GIT_AUTHOR_NAME="$who" GIT_AUTHOR_EMAIL="$who@example.invalid" \
+                GIT_COMMITTER_NAME="$who" GIT_COMMITTER_EMAIL="$who@example.invalid"
+              cd "$dir" && timeout 120 "$@" < /dev/null ); }
+          LAST=""
+          mm() { local label="$1" who="$2" dir="$3"; shift 3
+            echo "::group::[$label] ($who)"
+            echo "\$ [$who @ ${dir#$ROOT/}] $*"
+            LAST="$(as "$who" "$dir" "$@" 2>&1)"; local rc=$?
+            printf '%s\n' "$LAST"
+            echo "[exit=$rc] [$label]"
+            echo "::endgroup::"; }
+          waitfor() { local label="$1" tries="$2" pat="$3" who="$4" dir="$5"; shift 5
+            echo "::group::[$label] ($who) espera por /$pat/ ate ${tries}s"
+            echo "\$ [$who @ ${dir#$ROOT/}] $*"
+            local i out="" found=no
+            for i in $(seq 1 "$tries"); do
+              out="$(as "$who" "$dir" "$@" 2>&1)"
+              if printf '%s' "$out" | grep -qE "$pat"; then found=yes; break; fi
+              sleep 1
+            done
+            LAST="$out"
+            printf '%s\n' "$out"
+            echo "[achou=$found apos ~${i}s] [$label]"
+            echo "::endgroup::"; }
+          port_of() { case "$1" in alice|alice-restored|alice-keyonly) echo 8776;; bob) echo 8777;; carol) echo 8778;; dave) echo 8779;; eve) echo 8780;; alice3) echo 8781;; esac; }
+          configure() { local who="$1" connect="$2" f="$ROOT/$1/home/config.json"
+            [ -s "$f" ] || echo '{"node":{}}' > "$f"
+            jq --argjson c "$connect" --arg l "127.0.0.1:$(port_of "$who")" \
+              '.preferredSeeds = [] | .node.network = "test" | .node.peers = {"type":"static"} | .node.listen = [$l] | .node.connect = $c' \
+              "$f" > "$f.new" && mv "$f.new" "$f"; }
+          startnode() { local who="$1"
+            echo "::group::[rad node start] ($who)"
+            ( export RAD_HOME="$ROOT/$who/home" RAD_PASSPHRASE="$PASS"
+              timeout 60 rad node start > "$ROOT/start-$who.out" 2>&1 < /dev/null
+              echo "[exit=$?]" >> "$ROOT/start-$who.out" )
+            cat "$ROOT/start-$who.out"
+            local i
+            for i in $(seq 1 30); do
+              if as "$who" "$ROOT" rad node status > /dev/null 2>&1; then echo "(no respondeu apos ~${i}s)"; break; fi
+              sleep 1
+            done
+            echo "::endgroup::"; }
+          clone_retry() { local who="$1" rid="$2" tries="${3:-6}"
+            echo "::group::[rad clone com tentativas] ($who) $rid"
+            local i out rc
+            for i in $(seq 1 "$tries"); do
+              out="$(as "$who" "$ROOT/$who" rad clone "$rid" 2>&1)"; rc=$?
+              echo "tentativa $i exit=$rc"; printf '%s\n' "$out"
+              [ "$rc" -eq 0 ] && break
+              sleep 5
+            done
+            LAST="$out"
+            echo "::endgroup::"; }
+          mkrepo() { local name="$1"
+            mm "alice cria $name" alice "$ROOT/alice" bash -c 'mkdir "$1" && cd "$1" && git init -q -b main && echo "$1" > README.md && git add README.md && git commit -q -m "init $1" && rad init --name "$1" --description "medicao $1" --public --no-confirm' _ "$name"
+            RIDX="$(as alice "$ROOT/alice/$name" rad . 2>/dev/null | tr -d '[:space:]')"
+            echo "RID de $name = $RIDX"; }
+          need() { case "$2" in "") echo "FATAL: $1 vazio"; exit 1;; esac; }
+
+          echo "::group::Contexto"; date -u; echo "ROOT=$ROOT"; echo "::endgroup::"
+          mm "rad help" alice "$ROOT" rad help
+
+          NAMES="alice bob carol dave eve alice3"
+          for w in $NAMES; do mkdir -p "$ROOT/$w"; done
+
+          # ---- B. identidades
+          for w in alice bob carol dave eve; do
+            mm "rad auth" "$w" "$ROOT/$w" rad auth --alias "$w"
+          done
+          mm "rad self (alice)" alice "$ROOT" rad self
+          mm "config.json gravado pelo rad auth (alice, antes de editar)" alice "$ROOT" cat "$ROOT/alice/home/config.json"
+          mm "rad config efetiva (alice, antes de editar)" alice "$ROOT" rad config
+          mm "arvore do RAD_HOME (nomes) e modos dos arquivos de chave" alice "$ROOT" bash -c 'find "$RAD_HOME" -maxdepth 2 | sort; stat -c "%a %U %n" "$RAD_HOME"/keys/*'
+          mm "chave privada protegida por senha? (senha errada deve falhar)" alice "$ROOT" bash -c 'ssh-keygen -y -P senha-errada -f "$RAD_HOME/keys/radicle" > /dev/null; echo "exit com senha errada=$?"; ssh-keygen -y -P "$RAD_PASSPHRASE" -f "$RAD_HOME/keys/radicle" > /dev/null; echo "exit com senha certa=$?"'
+          did() { as "$1" "$ROOT" rad self --did 2>/dev/null | tr -d '[:space:]'; }
+          DID_A="$(did alice)"; DID_B="$(did bob)"; DID_C="$(did carol)"; DID_D="$(did dave)"; DID_E="$(did eve)"
+          NID_A="${DID_A#did:key:}"; NID_B="${DID_B#did:key:}"; NID_C="${DID_C#did:key:}"; NID_D="${DID_D#did:key:}"; NID_E="${DID_E#did:key:}"
+          need DID_A "$DID_A"; need DID_B "$DID_B"; need DID_C "$DID_C"
+          echo "alice=$NID_A"; echo "bob=$NID_B"; echo "carol=$NID_C"
+
+          # ---- C. nos em loopback, rede "test" (sem bootstrap publico), peers estaticos
+          configure alice "[\"$NID_B@127.0.0.1:8777\",\"$NID_C@127.0.0.1:8778\"]"
+          configure bob "[\"$NID_A@127.0.0.1:8776\",\"$NID_C@127.0.0.1:8778\"]"
+          configure carol "[\"$NID_A@127.0.0.1:8776\",\"$NID_B@127.0.0.1:8777\"]"
+          configure dave "[]"
+          configure eve "[]"
+          mm "rad config efetiva (alice, depois de editar)" alice "$ROOT" rad config
+          startnode alice; startnode bob; startnode carol
+          sleep 8
+          for w in alice bob carol; do mm "rad node status" "$w" "$ROOT" rad node status; done
+
+          # ---- D. criar repositorio
+          R1="$ROOT/alice/demo"
+          mm "git init + 1 commit" alice "$ROOT/alice" bash -c 'mkdir demo && cd demo && git init -q -b main && echo "# demo" > README.md && git add README.md && git commit -q -m "Initial commit" && git log --oneline'
+          mm "rad init --help" alice "$R1" rad init --help
+          mm "rad init (publico)" alice "$R1" rad init --name demo --description "repositorio de medicao" --public --no-confirm -v
+          RID="$(as alice "$R1" rad . 2>/dev/null | tr -d '[:space:]')"; need RID "$RID"; echo "RID=$RID"
+          mm "rad ls" alice "$R1" rad ls
+          mm "rad inspect --identity" alice "$R1" rad inspect --identity
+          mm "rad inspect --delegates" alice "$R1" rad inspect --delegates
+          mm "rad node inventory" alice "$R1" rad node inventory
+          mm "rad seed (politicas)" alice "$R1" rad seed
+
+          # ---- E. clonar de fora, patch, revisao, merge
+          clone_retry bob "$RID"
+          BOB_WC="$ROOT/bob/demo"
+          mm "bob: estado do checkout" bob "$BOB_WC" bash -c 'git status -sb; git remote -v; git branch -a'
+          mm "bob: abre patch (git push rad HEAD:refs/patches)" bob "$BOB_WC" bash -c 'git checkout -q -b feat-contrib && echo "contribuicao do bob" > CONTRIB.md && git add CONTRIB.md && git commit -q -m "Add CONTRIB" && git push rad HEAD:refs/patches -o patch.message="Add CONTRIB" -o patch.message="Corpo do patch"'
+          PATCH="$(printf '%s' "$LAST" | grep -oE 'Patch [0-9a-f]{40}' | head -1 | awk '{print $2}')"; need PATCH "$PATCH"; echo "PATCH=$PATCH"
+          mm "bob: rad patch list/show" bob "$BOB_WC" bash -c "rad patch list; rad patch show $PATCH"
+          echo "(espera 15s pela propagacao antes de olhar do lado da alice)"; sleep 15
+          mm "alice: rad patch list ANTES de seguir o bob" alice "$R1" rad patch list
+          mm "alice: rad sync status" alice "$R1" rad sync status
+          mm "alice: rad follow bob" alice "$R1" rad follow "$DID_B" --alias bob
+          mm "alice: rad sync --fetch" alice "$R1" rad sync --fetch
+          waitfor "alice: patch do bob aparece" 20 "Add CONTRIB" alice "$R1" rad patch list
+          mm "alice: rad patch show" alice "$R1" rad patch show "$PATCH"
+          mm "alice: comenta e aprova o patch" alice "$R1" bash -c "rad patch comment $PATCH --message 'Comentario de revisao'; rad patch review $PATCH --accept --no-message; rad patch show $PATCH"
+          mm "alice: checkout do patch, merge e push na main" alice "$R1" bash -c "rad patch checkout $PATCH && git checkout -q main && git merge --ff-only patch/${PATCH:0:7} && git push rad main; git log --oneline -3"
+          mm "alice: patches mesclados" alice "$R1" rad patch list --merged
+          mm "bob: sync e pull da main" bob "$BOB_WC" bash -c 'rad sync --fetch; git checkout -q main; git pull; git log --oneline -3; rad patch list --merged'
+
+          # ---- E2. issues
+          mm "alice: abre issue" alice "$R1" rad issue open --title "Issue de teste" --description "Descricao da issue"
+          ISSUE="$(printf '%s' "$LAST" | grep -oE '[0-9a-f]{40}' | head -1)"; need ISSUE "$ISSUE"; echo "ISSUE=$ISSUE"
+          waitfor "bob: issue da alice aparece" 20 "Issue de teste" bob "$BOB_WC" rad issue list
+          mm "bob: comenta a issue" bob "$BOB_WC" rad issue comment "$ISSUE" --message "Posso ajudar"
+          waitfor "alice: comentario do bob aparece" 20 "Posso ajudar" alice "$R1" rad issue show "$ISSUE"
+          mm "alice: atribui ao bob, rotula e fecha" alice "$R1" bash -c "rad issue assign $ISSUE --add $DID_B; rad issue label $ISSUE --add bug; rad issue state $ISSUE --closed; rad issue show $ISSUE; rad issue list --all"
+          mm "bob: abre a propria issue" bob "$BOB_WC" rad issue open --title "Issue do bob" --description "Aberta por quem nao e delegado"
+          ISSUE_B="$(printf '%s' "$LAST" | grep -oE '[0-9a-f]{40}' | head -1)"
+          waitfor "alice: issue do bob aparece" 20 "Issue do bob" alice "$R1" rad issue list
+          mm "alice: abre 2a issue (para o teste de permissao)" alice "$R1" rad issue open --title "Issue 2 da alice" --description "Bob nao deve conseguir fechar"
+          ISSUE2="$(printf '%s' "$LAST" | grep -oE '[0-9a-f]{40}' | head -1)"; need ISSUE2 "$ISSUE2"
+          waitfor "bob: issue 2 aparece" 20 "Issue 2 da alice" bob "$BOB_WC" rad issue list
+          mm "bob tenta fechar a issue da alice" bob "$BOB_WC" rad issue state "$ISSUE2" --closed
+          sleep 5
+          mm "alice: sync e estado da issue 2 (esperado: continua aberta?)" alice "$R1" bash -c "rad sync --fetch; rad issue show $ISSUE2"
+
+          # ---- permissoes
+          mm "bob tenta alterar o documento de identidade (nao delegado)" bob "$BOB_WC" rad id update --title "bob tenta" --description "x" --visibility private --no-confirm
+          mm "bob empurra commit para a main dele (nao delegado)" bob "$BOB_WC" bash -c 'git checkout -q main && echo x > bob-main.txt && git add bob-main.txt && git commit -q -m "bob direto na main" && git push rad main'
+          sleep 5
+          mm "alice: a main canonica mudou? (ls-remote do remote rad)" alice "$R1" bash -c 'rad sync --fetch; echo "main local da alice: $(git rev-parse main)"; git ls-remote rad'
+          mm "alice: rad inspect --refs (namespaces conhecidos)" alice "$R1" rad inspect --refs
+
+          # ---- F. verificar assinaturas e historico
+          mm "rad inspect --sigrefs" alice "$R1" rad inspect --sigrefs
+          mm "rad cob log do patch (autoria e assinatura por operacao)" alice "$R1" bash -c "rad cob log --object $PATCH --type xyz.radicle.patch --repo $RID | head -80"
+          mm "rad cob log do documento de identidade" alice "$R1" bash -c "rad id list; rad inspect --identity"
+
+          # ---- G. delegados e limiar
+          mkrepo demo2; RID2="$RIDX"; need RID2 "$RID2"
+          clone_retry carol "$RID2"
+          mm "carol: rad fork" carol "$ROOT/carol/demo2" rad fork "$RID2"
+          mm "alice: segue a carol e sincroniza" alice "$ROOT/alice/demo2" bash -c "rad follow $DID_C --alias carol; rad sync --fetch"
+          mm "alice: adiciona carol como delegada (limiar 1)" alice "$ROOT/alice/demo2" rad id update --title "Add carol" --description "" --delegate "$DID_C" --no-confirm
+          mm "alice: delegados" alice "$ROOT/alice/demo2" bash -c 'rad inspect --delegates; rad id list'
+          waitfor "carol: ve a carol como delegada" 20 "$NID_C" carol "$ROOT/carol/demo2" rad inspect --delegates
+          mm "carol (limiar 1, 2 delegados): remove a alice sozinha, como se a chave dela tivesse sido perdida" carol "$ROOT/carol/demo2" rad id update --title "Remove alice" --description "alice perdeu a chave" --rescind "$DID_A" --no-confirm
+          mm "carol: delegados depois" carol "$ROOT/carol/demo2" bash -c 'rad inspect --delegates; rad id list'
+
+          mkrepo demo3; RID3="$RIDX"; need RID3 "$RID3"
+          clone_retry carol "$RID3"
+          mm "carol: rad fork" carol "$ROOT/carol/demo3" rad fork "$RID3"
+          mm "alice: segue a carol e sincroniza" alice "$ROOT/alice/demo3" bash -c "rad follow $DID_C --alias carol; rad sync --fetch"
+          mm "alice: limiar 2 com carol delegada" alice "$ROOT/alice/demo3" rad id update --title "2 de 2" --description "" --delegate "$DID_C" --threshold 2 --no-confirm
+          mm "alice: novo commit e push na main (so ela empurra)" alice "$ROOT/alice/demo3" bash -c 'echo novo >> README.md && git commit -q -am "novo commit so da alice" && git push rad main; git ls-remote rad'
+          mm "carol: alinha a main dela com a da alice e empurra" carol "$ROOT/carol/demo3" bash -c 'rad sync --fetch; git fetch --all 2>&1; git branch -r; ref="$(git for-each-ref --format="%(refname:short)" refs/remotes | grep "$1" | grep "/main$" | head -1)"; echo "ref da alice: $ref"; git merge --ff-only "$ref" && git push rad main; git ls-remote rad' _ "$NID_A"
+          mm "alice: ls-remote depois que as duas empurraram" alice "$ROOT/alice/demo3" bash -c 'rad sync --fetch; git ls-remote rad'
+          mm "carol sozinha tenta remover a alice com limiar 2" carol "$ROOT/carol/demo3" rad id update --title "Remove alice" --description "alice perdeu a chave" --rescind "$DID_A" --threshold 1 --no-confirm
+          mm "carol: estado das propostas de identidade" carol "$ROOT/carol/demo3" bash -c 'rad id list; rad inspect --delegates'
+
+          # ---- H. descoberta sem lista de peers (dependencia de servidor central?)
+          startnode dave
+          mm "dave (nenhum peer configurado): rad clone (esperado: falhar)" dave "$ROOT/dave" rad clone "$RID"
+          mm "dave: conecta manualmente" dave "$ROOT/dave" rad node connect "$NID_A@127.0.0.1:8776"
+          sleep 3
+          clone_retry dave "$RID" 4
+          mm "dave: rad node status" dave "$ROOT" rad node status
+
+          # ---- I. radicle-httpd (API HTTP local)
+          echo "::group::[radicle-httpd] download, verificacao e execucao"
+          (
+            H="$RUNNER_TEMP/httpd-dl"; mkdir -p "$H"; cd "$H"
+            A="radicle-httpd-0.31.0-x86_64-unknown-linux-musl.tar.xz"
+            BASE="https://files.radicle.dev/releases/radicle-httpd/0.31.0"
+            for f in "$A" "$A.sig" "$A.sha256"; do curl --proto '=https' --fail --tlsv1.2 -sS -L -o "$f" "$BASE/$f"; echo "download $f exit=$?"; done
+            sha256sum "$A"; cat "$A.sha256"; sha256sum -c "$A.sha256"; echo "sha256 exit=$?"
+            ssh-keygen -Y check-novalidate -n file -s "$A.sig" < "$A"; echo "check-novalidate exit=$?"
+            printf 'radicle ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPueml1FxzjvwbD7vRZfwoaoyuxLy0L+WLBwSNiVoJe5\n' > signers
+            ssh-keygen -Y verify -f signers -I radicle -n file -s "$A.sig" < "$A"; echo "verify com a chave da pagina de download (0.30.0) exit=$?"
+            mkdir -p x; tar -xJf "$A" -C x; find x -type f | head -20
+            HTTPD="$(find x -type f -name 'radicle-httpd' | head -1)"; echo "HTTPD=$HTTPD"
+            "$HTTPD" --version 2>&1 | head -2
+            "$HTTPD" --help 2>&1 | head -30
+            ( export RAD_HOME="$ROOT/alice/home"; nohup "$HTTPD" --listen 127.0.0.1:8080 > "$ROOT/httpd.out" 2>&1 < /dev/null & )
+            sleep 4
+            for p in /api/v1 /api/v1/projects "/api/v1/projects/$RID" "/api/v1/projects/$RID/patches" "/api/v1/projects/$RID/issues"; do
+              echo "--- GET $p"; curl -sS -m 10 -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080$p" | cut -c1-700 | head -12
+            done
+            echo "--- POST sem autenticacao (esperado: recusa)"; curl -sS -m 10 -X POST -w '\n[http %{http_code}]\n' "http://127.0.0.1:8080/api/v1/projects/$RID/issues" -H 'content-type: application/json' -d '{}' | cut -c1-300 | head -5
+            echo "--- saida do httpd"; cat "$ROOT/httpd.out" | head -20
+            pkill -f 'radicle-httpd' || true
+          )
+          echo "::endgroup::"
+
+          # ---- J. assinatura de commit com a chave do Radicle (git ssh signing)
+          echo "::group::[assinatura de commit com a chave do Radicle]"
+          (
+            eval "$(ssh-agent -s)" > /dev/null
+            printf '#!/bin/sh\necho "$RAD_PASSPHRASE"\n' > "$ROOT/askpass.sh"; chmod +x "$ROOT/askpass.sh"
+            export RAD_PASSPHRASE="$PASS" SSH_ASKPASS="$ROOT/askpass.sh" SSH_ASKPASS_REQUIRE=force DISPLAY=:0
+            ssh-add "$ROOT/alice/home/keys/radicle" < /dev/null; echo "ssh-add alice exit=$?"
+            ssh-add "$ROOT/bob/home/keys/radicle" < /dev/null; echo "ssh-add bob exit=$?"
+            KEY_A="$(ssh-keygen -y -P "$PASS" -f "$ROOT/alice/home/keys/radicle")"
+            KEY_B="$(ssh-keygen -y -P "$PASS" -f "$ROOT/bob/home/keys/radicle")"
+            echo "chave publica alice: $KEY_A"
+            printf 'alice@example.invalid %s\n' "$KEY_A" > "$ROOT/allowed_signers"
+            mkdir -p "$ROOT/sign"; cd "$ROOT/sign"; git init -q -b main
+            export GIT_AUTHOR_NAME=alice GIT_AUTHOR_EMAIL=alice@example.invalid GIT_COMMITTER_NAME=alice GIT_COMMITTER_EMAIL=alice@example.invalid
+            git config gpg.format ssh
+            git config user.signingKey "key::$KEY_A"
+            git config gpg.ssh.allowedSignersFile "$ROOT/allowed_signers"
+            echo a > a.txt; git add a.txt
+            git commit -S -q -m "assinado pela chave radicle da alice"; echo "commit -S exit=$?"
+            git log --show-signature -1 2>&1 | head -8
+            git verify-commit HEAD; echo "verify-commit (assinado pela alice, esperado 0)=$?"
+            git commit --allow-empty -q -m "sem assinatura"
+            git verify-commit HEAD; echo "verify-commit (sem assinatura, esperado != 0)=$?"
+            git -c user.signingKey="key::$KEY_B" commit --allow-empty -S -q -m "assinado pela chave do bob, com o e-mail da alice"
+            git verify-commit HEAD; echo "verify-commit (chave do bob, esperado != 0)=$?"
+            ssh-agent -k > /dev/null
+          )
+          echo "::endgroup::"
+
+          # ---- K. backup, restauracao, perda de chave, adulteracao
+          mm "alice: para o no antes do backup" alice "$ROOT" rad node stop
+          sleep 2
+          mm "backup completo do RAD_HOME" alice "$ROOT" bash -c 'tar -C "$RAD_HOME" -czf "$0" . && ls -l "$0"' "$ROOT/alice-backup.tgz"
+          mm "conteudo do backup (primeiro nivel)" alice "$ROOT" bash -c 'tar -tzf "$0" | cut -d/ -f2 | sort | uniq -c; echo "--- chaves:"; tar -tzf "$0" | grep keys' "$ROOT/alice-backup.tgz"
+          mkdir -p "$ROOT/alice-restored/home"; tar -xzf "$ROOT/alice-backup.tgz" -C "$ROOT/alice-restored/home"
+          startnode alice-restored
+          mm "restaurado: rad self (mesmo NID?)" alice-restored "$R1" rad self
+          mm "restaurado: ls, patches, issues" alice-restored "$R1" bash -c 'rad ls; rad patch list --all; rad issue list --all'
+          mm "restaurado: novo commit e push (checkout antigo, RAD_HOME restaurado)" alice-restored "$R1" bash -c 'git checkout -q main && echo restaurado > restaurado.txt && git add restaurado.txt && git commit -q -m "commit apos restauracao" && git push rad main'
+          waitfor "bob: ve o commit pos-restauracao" 25 "commit apos restauracao" bob "$BOB_WC" bash -c 'rad sync --fetch >/dev/null 2>&1; git fetch rad 2>&1; git log rad/main --oneline -5'
+          mm "restaurado: para o no" alice-restored "$ROOT" rad node stop
+
+          # K2: so a chave (sem storage), recuperando pela rede
+          mkdir -p "$ROOT/alice-keyonly/home"; cp -a "$ROOT/alice/home/keys" "$ROOT/alice-keyonly/home/keys"; cp "$ROOT/alice/home/config.json" "$ROOT/alice-keyonly/home/config.json"
+          startnode alice-keyonly
+          mm "so a chave: rad self" alice-keyonly "$ROOT" rad self
+          clone_retry alice-keyonly "$RID" 6
+          mm "so a chave: delegados, patches e push de novo commit" alice-keyonly "$ROOT/alice-keyonly/demo" bash -c 'rad inspect --delegates; rad patch list --all; git checkout -q main; echo so-chave > so-chave.txt && git add so-chave.txt && git commit -q -m "commit so com a chave" && git push rad main; git ls-remote rad'
+          mm "so a chave: para o no" alice-keyonly "$ROOT" rad node stop
+
+          # K3: chave perdida = identidade nova
+          mm "alice3 (identidade nova): rad auth" alice3 "$ROOT/alice3" rad auth --alias alice3
+          DID_3="$(did alice3)"; NID_3="${DID_3#did:key:}"; need DID_3 "$DID_3"
+          configure alice3 "[\"$NID_B@127.0.0.1:8777\"]"
+          startnode alice3
+          clone_retry alice3 "$RID" 6
+          mm "alice3: tenta alterar a identidade do repositorio" alice3 "$ROOT/alice3/demo" rad id update --title "alice3 tenta" --description "x" --visibility private --no-confirm
+          mm "alice3: push na main" alice3 "$ROOT/alice3/demo" bash -c 'git checkout -q main && echo a3 > a3.txt && git add a3.txt && git commit -q -m "alice3 na main" && git push rad main; rad inspect --delegates'
+          sleep 5
+          mm "bob: a main canonica nao deve conter o commit da alice3" bob "$BOB_WC" bash -c 'rad sync --fetch; git fetch rad 2>&1; git log rad/main --oneline -8; git ls-remote rad'
+          mm "alice3: para o no" alice3 "$ROOT" rad node stop
+
+          # K4: no que serve dados adulterados (copia restaurada, sem alterar as sigrefs)
+          mm "bob: para o no" bob "$ROOT" rad node stop
+          mm "carol: para o no" carol "$ROOT" rad node stop
+          echo "::group::[adultera o storage da copia restaurada]"
+          SD="$ROOT/alice-restored/home/storage/${RID#rad:}"
+          ls "$ROOT/alice-restored/home/storage"
+          good="$(git --git-dir="$SD" rev-parse "refs/namespaces/$NID_A/refs/heads/main")"; echo "main assinada pela alice no storage = $good"
+          tree="$(git --git-dir="$SD" rev-parse "$good^{tree}")"
+          forged="$(git --git-dir="$SD" commit-tree "$tree" -p "$good" -m forged-commit)"; echo "commit forjado = $forged"
+          git --git-dir="$SD" update-ref "refs/namespaces/$NID_A/refs/heads/main" "$forged"; echo "update-ref exit=$?"
+          echo "::endgroup::"
+          startnode alice-restored
+          startnode eve
+          mm "eve (fresca) conecta ao no adulterado" eve "$ROOT" rad node connect "$NID_A@127.0.0.1:8776"
+          sleep 3
+          clone_retry eve "$RID" 4
+          mm "eve: o commit forjado chegou?" eve "$ROOT" bash -c 'ls; for d in */; do (cd "$d" 2>/dev/null && git log --all --oneline | head -8 && git log --all --oneline | grep -c forged-commit); done; echo "--- storage da eve:"; ls "$RAD_HOME/storage"; for s in "$RAD_HOME"/storage/*; do git --git-dir="$s" log --all --oneline 2>&1 | grep -c forged-commit; done'
+          mm "eve: rad node status" eve "$ROOT" rad node status
+          mm "restaurado adulterado: parar" alice-restored "$ROOT" rad node stop
+          mm "dave e eve: parar" dave "$ROOT" rad node stop
+          mm "eve: parar" eve "$ROOT" rad node stop
+          echo "== FIM DA MEDICAO =="
+
+      - name: Logs dos nos (sempre)
+        if: always()
+        timeout-minutes: 3
+        run: |
+          for d in "$RUNNER_TEMP"/m/*/home; do
+            [ -f "$d/node/node.log" ] || continue
+            echo "::group::node.log de $(basename "$(dirname "$d")") (ultimas 60 linhas)"
+            tail -n 60 "$d/node/node.log"
+            echo "::endgroup::"
+          done
+          pkill -f radicle-node || true
+          pkill -f radicle-httpd || true
