@@ -356,7 +356,7 @@ jobs:
           S3b=$(git -C "$D" rev-parse HEAD)
           hdr "commit assinado com SSH (chave SSH cadastrada na conta)"
           ssh-keygen -q -t ed25519 -N '' -C alice@example.invalid -f "$RUNNER_TEMP/sshk"
-          req alice POST /api/v1/user/keys "$(jq -n --rawfile k "$RUNNER_TEMP/sshk.pub" '{title:"k1",key:$k}')"; j 'del(.key)'
+          req alice POST /api/v1/user/keys "$(jq -n --rawfile k "$RUNNER_TEMP/sshk.pub" '{title:"k1",key:$k}')"; j '{id,title,key_type,read_only,verified}'
           echo s >> "$D/s.txt"; git -C "$D" add s.txt
           git -C "$D" -c gpg.format=ssh -c user.signingkey="$RUNNER_TEMP/sshk" commit -q -S -m "assinado ssh"
           S4=$(git -C "$D" rev-parse HEAD)
@@ -374,14 +374,17 @@ jobs:
           curl -sS -m 30 http://localhost:3000/swagger.v1.json -o "$RUNNER_TEMP/swagger-a.json"
           jq -c '.definitions.PublicKey.properties|keys' "$RUNNER_TEMP/swagger-a.json"
           jq -r '.paths|keys[]|select(test("verif|gpg_key|/user/keys"))' "$RUNNER_TEMP/swagger-a.json"
-          req alice GET /api/v1/user/keys; j '[.[]|del(.key)]'
+          req alice GET /api/v1/user/keys; j '[.[]|{id,key_type,verified}]'
           JA="$RUNNER_TEMP/jar-sig"; rm -f "$JA"
           curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null "http://localhost:3000/user/login"
           curl -sS -m 20 -c "$JA" -b "$JA" -o /dev/null -w "login web de alice: HTTP %{http_code}\n" --data-urlencode "user_name=alice" --data-urlencode "password=$PW" "http://localhost:3000/user/login"
           curl -sS -m 20 -b "$JA" -o "$RUNNER_TEMP/keys.html" -w "GET /user/settings/keys: HTTP %{http_code} bytes=%{size_download}\n" "http://localhost:3000/user/settings/keys"
           echo "--- trechos da pagina sobre verificacao"
           sed -E 's/<[^>]+>/ /g' "$RUNNER_TEMP/keys.html" | tr -s ' \n' ' ' | grep -oiE '.{120}(verif|ssh-keygen -Y).{200}' | head -6
-          grep -oE '<input[^>]*name="(type|fingerprint|token|signature)"[^>]*>' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{20,}"/value="(longo)"/' | head -10
+          echo "--- formularios e campos escondidos da pagina"
+          grep -oE '<form[^>]*>|<input[^>]*type="hidden"[^>]*>' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -30
+          echo "--- contexto bruto de verify no HTML"
+          grep -oiE '.{0,160}(verify|ssh-keygen -Y).{0,220}' "$RUNNER_TEMP/keys.html" | sed -E 's/value="[^"]{30,}"/value="(longo)"/' | head -12
           TOK=$(grep -oE '<input[^>]*name="token"[^>]*>' "$RUNNER_TEMP/keys.html" | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
           NS=$(sed -E 's/<[^>]+>/ /g' "$RUNNER_TEMP/keys.html" | grep -oE 'ssh-keygen -Y sign -n [a-z]+' | head -1 | awk '{print $5}')
           FPR=$(grep -oE '<input[^>]*name="fingerprint"[^>]*>' "$RUNNER_TEMP/keys.html" | head -1 | sed -E 's/.*value="([^"]*)".*/\1/')
@@ -545,6 +548,19 @@ jobs:
           BASE=http://localhost:3001 req alice GET /api/v1/user/following; j '[.[]|{login,id}]'
           BASE=http://localhost:3002 req alice GET /api/v1/users/alice/followers; j '[.[]|.login]'
           BASE=http://localhost:3002 req alice GET /api/v1/users/alice/following; j '[.[]|.login]'
+          hdr "atividade em F2 depois do follow: alice@F2 abre issue; outbox de F2 (sem assinatura exigida) e tabelas de federacao nos bancos"
+          BASE=http://localhost:3002 req alice POST /api/v1/repos/alice/frepo/issues '{"title":"atividade federada","body":"x"}'; j '{number}'
+          sleep 8
+          curl -sS -m 20 -H 'Accept: application/activity+json' http://localhost:3002/api/v1/activitypub/user-id/1/outbox -o "$LAST" -w "outbox F2 HTTP %{http_code}\n"
+          j '{totalItems,tipos:[(.orderedItems // .items // [])[]|.type]}'
+          for n in 1 2; do
+            DB="$RUNNER_TEMP/data-fgF$n/gitea/gitea.db"; CP="$RUNNER_TEMP/dbcopy$n"; rm -rf "$CP"; mkdir -p "$CP"
+            cp "$DB"* "$CP"/ 2>&1 | head -2
+            echo "=== banco de F$n: tabelas com feder/follow no nome"
+            TABS=$(sqlite3 "$CP/gitea.db" ".tables" 2>&1 | tr -s ' ' '\n' | grep -iE 'feder|follow')
+            echo "$TABS"
+            for t in $TABS; do echo "--- $t (linhas: $(sqlite3 "$CP/gitea.db" "select count(*) from $t" 2>&1))"; sqlite3 -header "$CP/gitea.db" "select * from $t limit 5" 2>&1 | cut -c1-260; done
+          done
           echo "--- log de F1 e F2 sobre activitypub/federation (ultimas linhas)"
           for c in fgF1 fgF2; do echo "[$c]"; docker logs "$c" 2>&1 | grep -iE 'activitypub|federat|inbox|webfinger' | tail -8; done
 
