@@ -23,7 +23,7 @@ const DENY: PhonePostResult = { ok: false };
 // `length == 65`; o fonte do web3dart não foi lido. O nonce do SDK é um UUID (36).
 // O teto evita repassar uma string enorme ao verificador (RPC); ela já está em
 // memória aqui, então o limite real de corpo é da camada HTTP (fatia 2).
-const SIGNATURE = /^0x[0-9a-fA-F]{1,130}$/;
+const SIGNATURE = /^0x[0-9a-fA-F]{0,130}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const MAX_NONCE_LENGTH = 64;
 
