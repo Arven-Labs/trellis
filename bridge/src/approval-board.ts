@@ -32,7 +32,6 @@ export class ApprovalBoard {
   // 2ª não troca a identidade. Devolve false se já existe ou se o teto foi atingido.
   approve(uid: string, identityId: bigint): boolean {
     this.purgeExpired();
-    if (this.approvals.has(uid)) return false;
     if (this.approvals.size >= this.maxEntries) return false;
     this.approvals.set(uid, { identityId, expiresAt: this.now() + this.ttlMs });
     return true;
