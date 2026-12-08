@@ -7,7 +7,7 @@ export const MAX_TTL_MS = 3_600_000; // 1 hora
 export const MAX_ENTRIES = 100_000;
 
 export function isPositiveSafeInteger(value: unknown, max: number): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= max;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= max;
 }
 
 export function assertPositiveSafeInteger(name: string, value: unknown, max: number): void {
