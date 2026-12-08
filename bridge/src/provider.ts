@@ -40,7 +40,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     ],
     // Só `openid` no servidor: tira `offline_access` (refresh). `email` e `profile`
     // continuam anunciados porque vêm de `claims`.
-    scopes: ["openid"],
+    scopes: ["openid", "offline_access"],
     jwks: config.jwks,
     cookies: { keys: config.cookieKeys },
     // `devInteractions` vem LIGADO no padrão e aceita qualquer usuário e senha.
