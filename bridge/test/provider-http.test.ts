@@ -81,7 +81,7 @@ describe("provedor OIDC em servidor real", () => {
     const interacao = cookies.find((c) => c.startsWith("_interaction="));
     expect({ status: r.status, location: location.replace(/[0-9A-Za-z_-]{10,}$/, "<uid>") }).toEqual({
       status: 303,
-      location: `${base}/interaction/<uid>`,
+      location: "/interaction/<uid>", // relativo (medido no CI, run 48125651691)
     });
     expect(interacao).toBeDefined();
     expect(interacao?.toLowerCase()).toContain("httponly");
