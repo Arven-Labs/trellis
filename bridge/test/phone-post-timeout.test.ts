@@ -9,7 +9,8 @@ const PENDENTE = Symbol("pendente");
 // Com o esqueleto (sem prazo) um verificador mudo pendura a chamada: a corrida
 // com um sentinela faz o teste falhar por asserção, não por timeout do runner.
 async function comSentinela<T>(p: Promise<T>, ms = 1_000): Promise<T | typeof PENDENTE> {
-  return Promise.race([p, dorme(ms).then(() => PENDENTE)]);
+  const sentinela = dorme(ms).then((): typeof PENDENTE => PENDENTE);
+  return Promise.race([p, sentinela]);
 }
 
 const aprovaApos =
