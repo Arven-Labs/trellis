@@ -103,11 +103,11 @@ jobs:
           echo "=== C4 sub=7004, SEM preferred_username e SEM email"
           login j4 com_email 7004 '{}'; users
           echo "=== C5 repete C1 (mesmo sub e mesmo username): mesma conta?"
-          login j5 com_email 7001 '{"nickname":"tid-7001"}'; users
+          login j5 com_email 7003 '{"nickname":"tid-7003","email":"tid-7003@bridge.invalid","email_verified":true}'; users
           echo "=== C6 mesmo sub=7001 com preferred_username diferente: mesma conta ou nova?"
-          login j6 com_email 7001 '{"nickname":"tid-renomeado"}'; users
+          login j6 com_email 7003 '{"nickname":"tid-renomeado","email":"tid-7003@bridge.invalid","email_verified":true}'; users
           echo "=== C7 outro sub=7005 reclamando o username tid-7001: colide?"
-          login j7 com_email 7005 '{"nickname":"tid-7001"}'; users
+          login j7 com_email 7005 '{"nickname":"tid-7003","email":"tid-7005@bridge.invalid","email_verified":true}'; users
       - name: 3 logs do forge
         if: always()
         run: docker logs forge 2>&1 | grep -iE 'oauth|oidc|email|error|warn' | tail -40
