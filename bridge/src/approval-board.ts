@@ -50,7 +50,7 @@ export class ApprovalBoard {
   private purgeExpired(): void {
     const now = this.now();
     for (const [uid, approval] of this.approvals) {
-      if (now > approval.expiresAt) this.approvals.delete(uid);
+      if (now >= approval.expiresAt) this.approvals.delete(uid);
     }
   }
 }
