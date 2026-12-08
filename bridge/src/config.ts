@@ -94,7 +94,7 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   const same =
     parsed.hostname === host &&
     parsed.port === (port ?? "") &&
-    parsed.pathname + parsed.search === `${path === "" ? "/" : path}${query}`;
+    parsed.pathname === `${path === "" ? "/" : path}` && query !== undefined;
   if (!same) throw new Error(`${name}: ${URL_FORM}`);
   return value;
 }
