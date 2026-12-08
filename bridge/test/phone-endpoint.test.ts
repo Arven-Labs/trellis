@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
-import { handlePhoneRequest } from "../src/phone-endpoint.js";
+import { createPhoneHandler } from "../src/phone-endpoint.js";
 import { RateLimiter } from "../src/rate-limit.js";
 import { NONCE_A, NONCE_B, challenge, validBody, world, type WorldOptions } from "./helpers.js";
 
@@ -20,14 +20,21 @@ afterEach(async () => {
 
 interface Opcoes extends WorldOptions {
   rate?: { max: number; windowMs: number };
+  readTimeoutMs?: number;
 }
 
 async function subir(options: Opcoes = {}) {
   const w = world(options);
   const rate = options.rate ?? { max: 1_000, windowMs: 60_000 };
   const limiter = new RateLimiter({ now: () => w.clock.now(), ...rate });
+  const handler = createPhoneHandler({
+    phone: w.deps,
+    limiter,
+    maxBodyBytes: MAX_BODY,
+    readTimeoutMs: options.readTimeoutMs ?? 5_000,
+  });
   const server = createServer((req, res) => {
-    void handlePhoneRequest(req, res, { phone: w.deps, limiter, maxBodyBytes: MAX_BODY });
+    void handler(req, res);
   });
   await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
   abertos.push(server);

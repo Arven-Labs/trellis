@@ -42,6 +42,18 @@ function readBody(req: IncomingMessage, max: number): Promise<string | undefined
   });
 }
 
+// ESQUELETO (achados do auditor, I-1 a I-3): a validação, o prazo de leitura e o
+// fechamento da conexão vêm depois dos testes.
+export interface PhoneHandlerOptions extends PhoneEndpointDeps {
+  readTimeoutMs: number;
+}
+
+export function createPhoneHandler(
+  options: PhoneHandlerOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return (req, res) => handlePhoneRequest(req, res, options);
+}
+
 export async function handlePhoneRequest(
   req: IncomingMessage,
   res: ServerResponse,
