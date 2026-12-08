@@ -31,7 +31,10 @@ export class RateLimiter {
       this.windowStart = now;
       this.count = 0;
     }
-    if (this.count >= this.max) return false;
+    if (this.count >= this.max) {
+      this.windowStart = now;
+      return false;
+    }
     this.count += 1;
     return true;
   }
