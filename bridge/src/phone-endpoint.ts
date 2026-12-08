@@ -19,7 +19,7 @@ export interface PhoneHandlerOptions extends PhoneEndpointDeps {
 // Teto do teto: o corpo válido do celular tem ~450 bytes.
 export const MAX_BODY_BYTES_LIMIT = 65_536;
 
-const JSON_TYPE = /^application\/json\s*(;|$)/i;
+const JSON_TYPE = /^application\/json\s*(;|$)/;
 
 // Resposta uniforme: o corpo não distingue o motivo da recusa. Sem CORS (nenhum
 // cabeçalho `access-control-*`), sem cookie, e nada é lido de cookie nem de Host.
