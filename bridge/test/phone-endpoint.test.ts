@@ -60,7 +60,7 @@ async function pedir(
 
 const post = (url: string, body: unknown) => pedir(url, { body: JSON.stringify(body) });
 
-describe("handlePhoneRequest: caminho feliz", () => {
+describe("createPhoneHandler: caminho feliz", () => {
   it("POST JSON válido: 200 {ok:true}, a interação fica aprovada com a identidade 7", async () => {
     const { w, url } = await subir();
     const r = await post(url, validBody(NONCE_A));
@@ -98,7 +98,7 @@ describe("handlePhoneRequest: caminho feliz", () => {
   });
 });
 
-describe("handlePhoneRequest: recusas com resposta uniforme", () => {
+describe("createPhoneHandler: recusas com resposta uniforme", () => {
   it("todas as recusas de validação têm o mesmo status e o mesmo corpo", async () => {
     const ok = await subir();
     expect((await post(ok.url, validBody(NONCE_A))).status).toBe(200); // controle
@@ -175,7 +175,7 @@ describe("handlePhoneRequest: recusas com resposta uniforme", () => {
   });
 });
 
-describe("handlePhoneRequest: limite de taxa (global, janela fixa)", () => {
+describe("createPhoneHandler: limite de taxa (global, janela fixa)", () => {
   it("além do limite: 429 {ok:false} sem tocar no verificador nem gastar o nonce; a janela nova libera", async () => {
     // Janela de 20 s, menor que o TTL do desafio (30 s): o relógio é um só, e
     // avançar além do TTL expiraria o nonce e esconderia o que o teste prova.

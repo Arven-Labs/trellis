@@ -73,5 +73,7 @@ describe("RateLimiter (janela fixa, global)", () => {
     opts.max = Number.NaN;
     opts.windowMs = Number.NaN;
     expect(usar(rl, 3)).toEqual([true, true, false]);
+    clock.advance(1_000); // a janela original (1.000 ms) ainda vale
+    expect(rl.allow()).toBe(true);
   });
 });

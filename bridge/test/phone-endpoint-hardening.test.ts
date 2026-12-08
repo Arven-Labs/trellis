@@ -137,8 +137,132 @@ describe("createPhoneHandler: recusa antes da leitura fecha a conexão (I-3)", (
   });
 });
 
-describe("handlePhonePost: timer do prazo (I-4)", () => {
-  it("verificador que lança de forma síncrona nega e não deixa timer vivo", async () => {
+// Fala HTTP crua: o `fetch` põe Content-Length e Content-Type sozinho, então não
+// alcança chunked, gotejamento nem cabeçalho ausente.
+async function bruto(port: number, partes: Array<[number, string]>, esperaMs = 1_000): Promise<string> {
+  const socket = connect(port, "127.0.0.1");
+  const recebido = new Promise<string>((ok) => {
+    let texto = "";
+    socket.on("data", (d) => {
+      texto += d.toString();
+      if (texto.includes('"ok":')) ok(texto);
+    });
+    socket.on("close", () => ok(texto));
+    socket.on("error", () => ok(texto));
+  });
+  for (const [atrasoMs, dados] of partes) {
+    if (atrasoMs > 0) await dorme(atrasoMs);
+    if (!socket.destroyed) socket.write(dados);
+  }
+  const resposta = await Promise.race([recebido, dorme(esperaMs).then(() => "PENDENTE")]);
+  socket.destroy();
+  return resposta;
+}
+
+const CABECALHO_CHUNKED =
+  "POST /phone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n";
+const chunk = (texto: string) => `${Buffer.byteLength(texto).toString(16)}\r\n${texto}\r\n`;
+
+describe("createPhoneHandler: teto do corpo em streaming (sem Content-Length)", () => {
+  it("chunked acima do teto: 400 sem chamar o verificador; no teto exato, 200", async () => {
+    const { w, options } = montar();
+    const { port } = await subir(options);
+    const base = JSON.stringify(validBody(NONCE_A));
+    const noTeto = base + " ".repeat(MAX_BODY - Buffer.byteLength(base));
+    const acima = await bruto(port, [[0, CABECALHO_CHUNKED + chunk(noTeto + " ") + "0\r\n\r\n"]]);
+    expect(acima.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
+    expect(w.calls).toHaveLength(0);
+    const exato = await bruto(port, [[0, CABECALHO_CHUNKED + chunk(noTeto) + "0\r\n\r\n"]]);
+    expect(exato.split("\r\n")[0]).toBe("HTTP/1.1 200 OK");
+  });
+
+  it("chunked em pedaços: o teto vale para a SOMA", async () => {
+    const { w, options } = montar();
+    const { port } = await subir(options);
+    const metade = " ".repeat(MAX_BODY / 2 + 1);
+    const r = await bruto(port, [
+      [0, CABECALHO_CHUNKED + chunk(metade)],
+      [20, chunk(metade) + "0\r\n\r\n"],
+    ]);
+    expect(r.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
+    expect(w.calls).toHaveLength(0);
+  });
+});
+
+describe("createPhoneHandler: o prazo de leitura é TOTAL, não ocioso", () => {
+  it("1 byte a cada 30 ms (nunca ocioso) é cortado com 400 perto do prazo de 90 ms", async () => {
+    const { w, options } = montar({ readTimeoutMs: 90 });
+    const { port } = await subir(options);
+    const cabecalho =
+      "POST /phone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n";
+    const gotas: Array<[number, string]> = [[0, cabecalho]];
+    for (let i = 0; i < 20; i++) gotas.push([30, " "]);
+    const r = await bruto(port, gotas, 3_000);
+    expect(r.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
+    expect(w.calls).toHaveLength(0);
+  });
+
+  it("readTimeoutMs lido por referência: mudá-lo depois da construção não afeta o caminho feliz", async () => {
+    const { options } = montar({ readTimeoutMs: 5_000 });
+    const { url } = await subir(options);
+    options.readTimeoutMs = Number.NaN; // `setTimeout(fn, NaN)` dispara em 1 ms
+    const r = await fetch(url, {
+      method: "POST",
+      body: JSON.stringify(validBody(NONCE_A)),
+      headers: { "content-type": "application/json" },
+    });
+    expect(r.status).toBe(200);
+  });
+});
+
+describe("createPhoneHandler: Content-Type", () => {
+  it("aceita `APPLICATION/JSON` (maiúsculas); sem o cabeçalho, 400", async () => {
+    const { w, options } = montar();
+    const { port } = await subir(options);
+    const corpo = JSON.stringify(validBody(NONCE_A));
+    const sem = await bruto(port, [
+      [0, `POST /phone HTTP/1.1\r\nHost: x\r\nContent-Length: ${corpo.length}\r\n\r\n${corpo}`],
+    ]);
+    expect(sem.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
+    expect(w.calls).toHaveLength(0);
+    const caixa = await bruto(port, [
+      [
+        0,
+        `POST /phone HTTP/1.1\r\nHost: x\r\nContent-Type: APPLICATION/JSON\r\nContent-Length: ${corpo.length}\r\n\r\n${corpo}`,
+      ],
+    ]);
+    expect(caixa.split("\r\n")[0]).toBe("HTTP/1.1 200 OK");
+  });
+});
+
+describe("handlePhonePost: o timer do prazo é limpo em todo caminho", () => {
+  const verificadores = {
+    "sucesso rápido": async () => ({ valid: true, identityId: 7n }),
+    "rejeição assíncrona": async () => {
+      throw new Error("rpc");
+    },
+  };
+  for (const [nome, verify] of Object.entries(verificadores)) {
+    it(`${nome}: nenhum timer sobra`, async () => {
+      vi.useFakeTimers();
+      const w = world({ verify, verifyTimeoutMs: 600_000 });
+      await handlePhonePost(validBody(NONCE_A), w.deps);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  }
+
+  it("prazo estourado: o timer disparou e nenhum sobra", async () => {
+    vi.useFakeTimers();
+    const w = world({ verify: () => new Promise(() => {}), verifyTimeoutMs: 600_000 });
+    const pendente = handlePhonePost(validBody(NONCE_A), w.deps);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(await pendente).toEqual({ ok: false });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("handlePhonePost: verify síncrono", () => {
+  it("verificador que lança de forma síncrona nega e não cria timer (a chamada vem antes do timer)", async () => {
     vi.useFakeTimers();
     const w = world();
     const deps = {
