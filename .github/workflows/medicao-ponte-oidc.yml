@@ -1,0 +1,113 @@
+name: medicao-ponte-oidc
+
+# MEDICAO DESCARTAVEL (trellis, P-06): NAO MESCLAR. Vive so na branch mut/medicao-ponte-oidc.
+# Pergunta: Gitea e Forgejo aceitam login OIDC externo quando o token tem sub numerico (como o
+# identityId do TruthID) e NAO tem e-mail? Provedor OIDC de teste (mock-oauth2-server), sem
+# TruthID. Nada de dado pessoal: usuarios sinteticos, @bridge.invalid, senha gerada e mascarada.
+# Os passos tem continue-on-error: a prova e o texto do log, nao a cor.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        forge: ["gitea:28.4.0", "forgejo:17.0.2", "forgejo:15.0.12"]
+    env:
+      FORGE: ${{ matrix.forge }}
+      OIDC_IMG: ghcr.io/navikt/mock-oauth2-server:7.0.2
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: 0 ambiente, imagens e subida
+        timeout-minutes: 10
+        run: |
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          NAME=${FORGE%%:*}; VER=${FORGE##*:}
+          echo "forge=$NAME versao=$VER"; docker --version; jq --version
+          if [ "$NAME" = gitea ]; then
+            IMG="gitea/gitea:$VER"; PFX=GITEA; BIN=/usr/local/bin/gitea
+            docker pull "$IMG" | tail -1
+          else
+            IMG=""; PFX=FORGEJO; BIN=forgejo
+            for reg in codeberg.org data.forgejo.org; do
+              docker pull "$reg/forgejo/forgejo:$VER" && { IMG="$reg/forgejo/forgejo:$VER"; break; }
+            done
+          fi
+          echo "IMG=$IMG"
+          docker image inspect "$IMG" --format 'id={{.Id}} digests={{json .RepoDigests}}'
+          PW=$(openssl rand -hex 16); SEC=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"; echo "::add-mask::$SEC"
+          { echo "NAME=$NAME"; echo "IMG=$IMG"; echo "PFX=$PFX"; echo "BIN=$BIN"; echo "PW=$PW"; echo "SEC=$SEC"; } >> "$GITHUB_ENV"
+          echo "127.0.0.1 oidc" | sudo tee -a /etc/hosts >/dev/null
+          docker network create gnet >/dev/null
+          docker run -d --name forge --network gnet -p 3000:3000 \
+            -e ${PFX}__security__INSTALL_LOCK=true -e ${PFX}__database__DB_TYPE=sqlite3 \
+            -e ${PFX}__server__DOMAIN=localhost -e ${PFX}__server__ROOT_URL=http://localhost:3000/ \
+            -e ${PFX}__server__DISABLE_SSH=true \
+            -e ${PFX}__oauth2_client__ENABLE_AUTO_REGISTRATION=true \
+            -e ${PFX}__oauth2_client__USERNAME=preferred_username \
+            -e ${PFX}__security__ALLOWED_HOST_LIST=private,loopback \
+            "$IMG" >/dev/null
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://localhost:3000/api/healthz && break; sleep 2; done
+          curl -sS http://localhost:3000/api/healthz; echo
+          docker exec -u git forge $BIN admin user create --admin --username adm --password "$PW" --email adm@bridge.invalid --must-change-password=false 2>&1 | tail -2
+          docker run -d --name oidc --network gnet -p 8080:8080 "$OIDC_IMG" >/dev/null
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://oidc:8080/default/.well-known/openid-configuration && break; sleep 2; done
+          curl -sS http://oidc:8080/default/.well-known/openid-configuration | jq -c '{issuer,authorization_endpoint,token_endpoint,jwks_uri}'
+      - name: 1 fontes OIDC (com e sem o escopo email)
+        if: always()
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          fx() { docker exec -u git forge $BIN "$@" 2>&1; }
+          URL=http://oidc:8080/default/.well-known/openid-configuration
+          echo "### fonte com_email (openid email profile)"
+          fx admin auth add-oauth --name com_email --provider openidConnect --key c --secret "$SEC" --auto-discover-url $URL --scopes openid --scopes email --scopes profile
+          echo "### fonte sem_email (openid profile)"
+          fx admin auth add-oauth --name sem_email --provider openidConnect --key c --secret "$SEC" --auto-discover-url $URL --scopes openid --scopes profile
+          fx admin auth list
+      - name: 2 logins com sub numerico e sem e-mail
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          BASE=http://localhost:3000
+          users() { curl -sS -u "adm:$PW" "$BASE/api/v1/admin/users?limit=50" | jq -c '[.[]|{login,email,login_name,source_id}]'; }
+          # login JAR FONTE SUB CLAIMS_JSON
+          login() {
+            local jar="$1" src="$2" sub="$3" claims="$4" loc cb code
+            rm -f "$jar"
+            loc=$(curl -sS -c "$jar" -b "$jar" -o /dev/null -D - "$BASE/user/oauth2/$src" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "1) /user/oauth2/$src -> ${loc%%\?*}"
+            cb=$(curl -sS -o /dev/null -D - -X POST --data-urlencode "username=$sub" --data-urlencode "claims=$claims" "$loc" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "2) provedor -> ${cb%%\?*}"
+            curl -sS -c "$jar" -b "$jar" -o "$jar.body" -D - "$cb" | tr -d '\r' | grep -iE '^(HTTP|location)' | sed 's/^/3) callback: /'
+            code=$(curl -sS -b "$jar" -o /dev/null -w '%{http_code}' "$BASE/user/settings")
+            echo "4) /user/settings com a sessao -> HTTP $code (200 logado; 303 mandado ao login)"
+            sed 's/<[^>]*>//g' "$jar.body" | grep -iE 'email|e-mail|username|error|invalid|required|link|register' | tr -s ' \n' | head -5
+          }
+          echo "=== C1 sub=7001, preferred_username=tid-7001, SEM email, fonte com_email"
+          login j1 com_email 7001 '{"preferred_username":"tid-7001"}'; users
+          echo "=== C2 sub=7002, preferred_username=tid-7002, SEM email, fonte sem_email"
+          login j2 sem_email 7002 '{"preferred_username":"tid-7002"}'; users
+          echo "=== C3 sub=7003, email sintetico, fonte com_email"
+          login j3 com_email 7003 '{"preferred_username":"tid-7003","email":"tid-7003@bridge.invalid","email_verified":true}'; users
+          echo "=== C4 sub=7004, SEM preferred_username e SEM email"
+          login j4 com_email 7004 '{}'; users
+          echo "=== C5 repete C1 (mesmo sub e mesmo username): mesma conta?"
+          login j5 com_email 7001 '{"preferred_username":"tid-7001"}'; users
+          echo "=== C6 mesmo sub=7001 com preferred_username diferente: mesma conta ou nova?"
+          login j6 com_email 7001 '{"preferred_username":"tid-renomeado"}'; users
+          echo "=== C7 outro sub=7005 reclamando o username tid-7001: colide?"
+          login j7 com_email 7005 '{"preferred_username":"tid-7001"}'; users
+      - name: 3 logs do forge
+        if: always()
+        run: docker logs forge 2>&1 | grep -iE 'oauth|oidc|email|error|warn' | tail -40
