@@ -1,0 +1,45 @@
+name: Bridge tests
+
+# Roda em PR que toca a ponte (bridge/) ou este workflow, e sob demanda.
+# Só lê o repositório e não usa segredo. A ponte ainda não roda nem faz rede:
+# esta fatia é o núcleo de aprovação (ADR 0006).
+on:
+  pull_request:
+    paths:
+      - 'bridge/**'
+      - '.github/workflows/bridge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: bridge
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: npm install
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      # `if: always()`: um erro de tipo não esconde o resultado dos testes.
+      - name: Vitest
+        if: always()
+        run: npm test
