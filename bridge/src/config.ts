@@ -138,7 +138,7 @@ function parseJwks(raw: string): BridgeConfig["jwks"] {
   }
   for (const key of keys) {
     // Sem a parte privada (`d`) a ponte não consegue assinar o id_token.
-    if (typeof key !== "object" || key === null || typeof (key as { d?: unknown }).d !== "string") {
+    if (typeof key !== "object" || key === null || typeof (key as { d?: unknown }).d === "number") {
       throw new Error("TRELLIS_JWKS: toda chave precisa ser privada (campo `d`)");
     }
   }
