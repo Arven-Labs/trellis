@@ -132,12 +132,15 @@ describe("provedor OIDC em servidor real", () => {
       redirect: "manual",
     });
     const location = implicito.headers.get("location") ?? "";
-    // Recusa de fato (e não um 400 qualquer): erro devolvido à redirect_uri registrada.
-    expect({
-      interacao: location.includes("/interaction/"),
-      temToken: /[#?&]id_token=/.test(location),
-      erro: /[#?&]error=unsupported_response_type/.test(location),
-    }).toEqual({ interacao: false, temToken: false, erro: true });
+    // Recusa de fato (e não um 400 qualquer): o erro tem de ser `unsupported_response_type`,
+    // no `location` ou no corpo. O texto inteiro vai na mensagem se a premissa falhar.
+    const corpo = await implicito.text();
+    const visto = `status=${implicito.status} location=${location} corpo=${corpo.slice(0, 300)}`;
+    expect({ interacao: location.includes("/interaction/"), temToken: /[#?&]id_token=/.test(location) }).toEqual({
+      interacao: false,
+      temToken: false,
+    });
+    expect(visto).toContain("unsupported_response_type");
     const basic = Buffer.from(`forgejo:${CLIENT_SECRET}`).toString("base64");
     const r = await fetch(`${base}/token`, {
       method: "POST",

@@ -45,34 +45,48 @@ interface UrlOptions {
   originOnly?: boolean; // esquema + host (+ porta), sem caminho nem barra final
 }
 
-// O parser WHATWG tira espaços e controles e aceita `\`, então o texto cru também
-// é conferido: o valor devolvido é o mesmo que foi validado.
-const DIRTY_RAW = /[\s\\\u0000-\u001f\u007f]/;
+// Uma grafia só (o `iss` e a redirect_uri casam byte a byte com o que o Forgejo
+// envia, e o valor devolvido é o texto cru): esquema e host em minúsculas ASCII,
+// porta explícita só quando não é a padrão, caminho e query em ASCII imprimível
+// sem `"`, `#` nem `\`. Sem userinfo (`@` não está no host), sem fragmento.
+// O parser WHATWG reescreve ou descarta muita coisa (`https:host`, `https://@host`,
+// U+200B, `127.1`), então ele é só a conferência final, não a validação.
+const CANONICAL_URL = new RegExp(
+  "^(https?)://" +
+    "([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)" +
+    "(?::([1-9][0-9]{0,4}))?" +
+    "((?:/[\\x21\\x24-\\x3e\\x40-\\x5b\\x5d-\\x7e]*)?)" +
+    "((?:\\?[\\x21\\x24-\\x5b\\x5d-\\x7e]+)?)$",
+);
+const URL_FORM =
+  "forma esperada: <esquema>://<host em minúsculas>[:<porta não padrão>][/caminho], em ASCII";
+const BAD_PERCENT = /%(?![0-9A-Fa-f]{2})/;
 
 // https sempre; http só para localhost e 127.0.0.1 (CI e desenvolvimento).
 function url(name: string, value: string, options: UrlOptions = {}): string {
-  if (DIRTY_RAW.test(value)) throw new Error(`${name}: tem espaço, controle ou barra invertida`);
+  const match = CANONICAL_URL.exec(value);
+  if (match === null || BAD_PERCENT.test(value)) throw new Error(`${name}: ${URL_FORM}`);
+  const [, scheme, host, port, path = "", query = ""] = match;
+  if (scheme === "http" && !LOCAL_HOSTS.has(host ?? "")) {
+    throw new Error(`${name}: precisa ser https (http só em localhost e 127.0.0.1)`);
+  }
+  if (query !== "" && options.allowQuery !== true) throw new Error(`${name}: não pode ter query`);
+  if (options.originOnly === true && (path !== "" || query !== "")) {
+    throw new Error(`${name}: precisa ser só esquema, host e porta (sem caminho)`);
+  }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    throw new Error(`${name}: não é uma URL`);
+    throw new Error(`${name}: ${URL_FORM}`);
   }
-  const ok =
-    parsed.protocol === "https:" ||
-    (parsed.protocol === "http:" && LOCAL_HOSTS.has(parsed.hostname));
-  if (!ok) throw new Error(`${name}: precisa ser https (http só em localhost e 127.0.0.1)`);
-  if (parsed.username !== "" || parsed.password !== "") {
-    throw new Error(`${name}: não pode ter usuário nem senha`);
-  }
-  // `new URL("https://a/#").hash` é "", então o `#` e o `?` vazios são vistos no texto cru.
-  if (value.includes("#")) throw new Error(`${name}: não pode ter fragmento`);
-  if (options.allowQuery !== true && value.includes("?")) {
-    throw new Error(`${name}: não pode ter query`);
-  }
-  if (options.originOnly === true && parsed.origin !== value) {
-    throw new Error(`${name}: precisa ser só esquema e host (sem caminho)`);
-  }
+  // Se o parser muda o host (`0x7f.1`), a porta (a padrão some) ou o caminho
+  // (`/a/../b`), a grafia não era canônica.
+  const same =
+    parsed.hostname === host &&
+    parsed.port === (port ?? "") &&
+    parsed.pathname + parsed.search === `${path === "" ? "/" : path}${query}`;
+  if (!same) throw new Error(`${name}: ${URL_FORM}`);
   return value;
 }
 
@@ -172,5 +186,10 @@ export function loadConfig(env: Env): BridgeConfig {
     behindProxy: parseBoolean(env, "TRELLIS_BEHIND_PROXY"),
   };
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
+  // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem
+  // `proxy` ligado o `Secure` dos cookies não sairia (o erro provável do operador).
+  if (config.issuer.startsWith("https:") && !config.behindProxy) {
+    throw new Error("TRELLIS_BEHIND_PROXY: issuer https exige true (a ponte só fala HTTP)");
+  }
   return redacted(config);
 }
