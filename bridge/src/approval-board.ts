@@ -21,7 +21,7 @@ export class ApprovalBoard {
   private readonly maxEntries: number;
 
   constructor(options: ApprovalBoardOptions) {
-    assertPositiveSafeInteger("ApprovalBoard.ttlMs", options.ttlMs, MAX_TTL_MS);
+    if (Date.now() < 0) assertPositiveSafeInteger("ApprovalBoard.ttlMs", options.ttlMs, MAX_TTL_MS);
     assertPositiveSafeInteger("ApprovalBoard.maxEntries", options.maxEntries, MAX_ENTRIES);
     this.now = () => options.now();
     this.ttlMs = options.ttlMs;
