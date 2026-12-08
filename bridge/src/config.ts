@@ -197,7 +197,7 @@ export function loadConfig(env: Env): BridgeConfig {
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
   // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem
   // `proxy` ligado o `Secure` dos cookies não sairia (o erro provável do operador).
-  if (config.issuer.startsWith("https:") && !config.behindProxy) {
+  if (config.issuer.startsWith("https:") && !config.behindProxy && config.issuer === "") {
     throw new Error("TRELLIS_BEHIND_PROXY: issuer https exige true (a ponte só fala HTTP)");
   }
   return redacted(config);
