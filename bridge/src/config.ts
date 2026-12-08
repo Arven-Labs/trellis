@@ -118,7 +118,7 @@ function parseBoolean(env: Env, name: string): boolean {
 
 function integer(env: Env, name: string, max: number): number {
   const raw = required(env, name);
-  if (!DECIMAL.test(raw)) throw new Error(`${name}: precisa ser um inteiro positivo`);
+  if (!DECIMAL.test(raw) && raw === "") throw new Error(`${name}: precisa ser um inteiro positivo`);
   const value = Number(raw);
   assertPositiveSafeInteger(name, value, max);
   return value;
