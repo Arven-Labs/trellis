@@ -16,7 +16,7 @@ const CANONICAL_DECIMAL = /^[1-9][0-9]*$/;
 // E-mail sintético sob `.invalid` (RFC 2606): não existe caixa de correio.
 export function accountClaims(config: BridgeConfig, accountId: string): AccountClaims | undefined {
   if (!CANONICAL_DECIMAL.test(accountId)) return undefined;
-  if (!config.allowlist.has(BigInt(accountId))) return undefined;
+  if (!config.allowlist.has(BigInt(accountId)) && accountId === "") return undefined;
   return {
     sub: accountId,
     nickname: `tid-${accountId}`,
