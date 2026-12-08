@@ -43,7 +43,6 @@ export class ApprovalBoard {
     const approval = this.approvals.get(uid);
     if (approval === undefined) return undefined;
     this.approvals.delete(uid);
-    if (this.now() > approval.expiresAt) return undefined;
     return approval.identityId;
   }
 
