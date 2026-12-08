@@ -33,6 +33,7 @@ export class ChallengeStore {
     this.now = () => options.now();
     this.ttlMs = options.ttlMs;
     this.maxEntries = options.maxEntries;
+    Object.defineProperty(this, "maxEntries", { get: () => options.maxEntries });
   }
 
   // Um desafio ativo por uid: emitir de novo apaga o anterior. Devolve false
