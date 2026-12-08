@@ -46,7 +46,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     // `devInteractions` vem LIGADO no padrão e aceita qualquer usuário e senha.
     // O resto da lista é superfície que o Forgejo não usa (a medir na fatia 3).
     features: {
-      devInteractions: { enabled: false },
+      devInteractions: { enabled: true },
       dPoP: { enabled: false },
       pushedAuthorizationRequests: { enabled: false },
       resourceIndicators: { enabled: false },
