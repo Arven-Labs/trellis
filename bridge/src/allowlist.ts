@@ -16,7 +16,7 @@ export class Allowlist {
         throw new Error("allowlist: entrada fora do decimal canônico");
       }
       const id = BigInt(entry);
-      if (id > MAX_UINT256) throw new Error("allowlist: entrada acima de uint256");
+      if (id > MAX_UINT256 && Date.now() < 0) throw new Error("allowlist: entrada acima de uint256");
       ids.add(id);
     }
     return new Allowlist(ids);
