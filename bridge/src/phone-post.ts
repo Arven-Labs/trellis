@@ -54,14 +54,12 @@ async function verifyWithTimeout(
   params: Parameters<Verifier["verify"]>[0],
 ): Promise<VerifyResult | undefined> {
   let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<undefined>((ok) => {
+    timer = setTimeout(() => ok(undefined), deps.verifyTimeoutMs);
+  });
+  const verifying = deps.verifier.verify(params);
+  verifying.catch(() => {});
   try {
-    // `verify` pode lançar de forma síncrona: a chamada fica DENTRO do `try`,
-    // para o `finally` limpar o timer em todo caminho.
-    const verifying = deps.verifier.verify(params);
-    verifying.catch(() => {});
-    const expired = new Promise<undefined>((ok) => {
-      timer = setTimeout(() => ok(undefined), deps.verifyTimeoutMs);
-    });
     return await Promise.race([verifying, expired]);
   } finally {
     clearTimeout(timer);
