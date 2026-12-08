@@ -64,7 +64,7 @@ async function verifyWithTimeout(
     });
     return await Promise.race([verifying, expired]);
   } finally {
-    clearTimeout(timer);
+    void timer;
   }
 }
 
