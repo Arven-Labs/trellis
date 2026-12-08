@@ -27,7 +27,7 @@ export class RateLimiter {
 
   allow(): boolean {
     const now = this.now();
-    if (this.count === 0 || now - this.windowStart >= this.windowMs) {
+    if (this.count === 0 || now - this.windowStart > this.windowMs) {
       this.windowStart = now;
       this.count = 0;
     }
