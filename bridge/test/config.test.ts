@@ -275,7 +275,8 @@ describe("loadConfig: a ponte não sobe", () => {
       // Percent-encoding incompleto e caracteres que o parser reescreve no caminho.
       "https://ponte.example.invalid/%2",
       "https://ponte.example.invalid/a%",
-      "https://ponte.example.invalid/^",
+      // (`/^` NÃO entra: o parser do Node 22 do CI não o reescreve; o do Node 26 sim.
+      // Medido no CI, run 48131774429. O `same` depende da versão do parser.)
       "https://ponte.example.invalid/{x}",
     ];
     const casos: Array<[string, Env]> = [];

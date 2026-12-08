@@ -52,7 +52,10 @@ interface UrlOptions {
 // sem `"`, `#` nem `\`; o percent-encoding NÃO é normalizado (`%7c` e `%7C` são
 // duas grafias aceitas). Sem userinfo (`@` não está no host), sem fragmento.
 // O parser WHATWG reescreve ou descarta muita coisa (`https:host`, `https://@host`,
-// U+200B, `127.1`), então ele é só a conferência final, não a validação.
+// U+200B, `127.1`), então ele é só a conferência final, não a validação. O que
+// ele reescreve no caminho e na query varia com a versão do Node (`^` no Node 26
+// sim, no 22 não). O CI roda o 22 e o `engines` pede `>=22`: em outra versão a
+// ponte pode recusar ou aceitar caminhos que o CI não viu.
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const MAX_HOST_LENGTH = 253;
 const CANONICAL_URL = new RegExp(
