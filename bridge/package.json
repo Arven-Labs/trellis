@@ -12,8 +12,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": {
+    "oidc-provider": "9.16.1"
+  },
   "devDependencies": {
     "@types/node": "^25.9.3",
+    "@types/oidc-provider": "9.16.0",
     "typescript": "^5.0.0",
     "vitest": "^4.1.9"
   }
