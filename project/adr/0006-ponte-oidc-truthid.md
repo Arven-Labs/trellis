@@ -16,20 +16,32 @@ Medido (`project/pesquisa/ponte-oidc.md`, run 47980307871, **contra um provedor 
 
 ## Relay de QR (achado crítico C1): risco aceito só para a prova de conceito
 O que este ADR dizia antes ("o SDK assina a `origin`, e o celular a mostra; o que protege é o usuário conferi-la") **estava errado**:
-- O celular mostra o host do **`callbackUrl`** (`approval_screen.dart:345-349`); o `origin` assinado só aparece quando não há `callbackUrl`, e sem `callbackUrl` o celular nem envia a resposta (`:160`). O `callbackUrl` não entra na mensagem assinada. A página `security.mdx:15` do TruthID afirma que a tela mostra o `origin`; o código não confirma.
+- O celular mostra o host do **`callbackUrl`** (`approval_screen.dart:345-349`); o `origin` assinado só aparece quando não há `callbackUrl`, e sem `callbackUrl` o celular nem envia a resposta (`:160`). O `callbackUrl` não entra na mensagem assinada. A página `security.mdx:15` do TruthID ("Phishing during login approval") afirma que a tela mostra o `origin`; o código não confirma. A mesma página diz que o celular recusa `callbackUrl` sem `https://`, e isso o código confirma (`approval_screen.dart:123`). Além disso, sem `callbackUrl` a sessão on-chain já foi criada e a tela ainda mostra "concluído" (`:159-160`).
 - **Cenário:** o atacante abre o login do Forgejo num script, recebe da ponte um desafio real e o serve numa página-isca. A vítima escaneia, o celular mostra o **domínio legítimo da ponte** (é o `callbackUrl`), ela aprova, e o celular responde à ponte com o nonce da interação **do atacante**. A ponte aceita, e o navegador do atacante entra no Forgejo como a vítima. Dali ele cria token de API e chave SSH, e fica.
 - **Conferir a origem não protege** contra o relay de um QR legítimo. A ponte sozinha não fecha isto.
 
 **O que fecharia (decisão fora do trellis):** o relay existe porque a aprovação no celular não está amarrada ao navegador que recebe o login. Só duas coisas amarram:
-- **Login no mesmo aparelho:** o `truthid://` abre o app e o resultado volta ao navegador do próprio celular, o único que tem o cookie da interação; o navegador do atacante não recebe nada. Não protege quem loga pelo computador. O app já registra o esquema `truthid://` (`AndroidManifest.xml:35-40`), mas o canal de deep link só foi visto nas telas de `sign-request` e `sign-message`: **não li** se há fluxo de login por ele.
-- **Prova de proximidade** (Bluetooth, como o FIDO "hybrid"): fecha também o computador, e é a mais pesada. O app não tem Bluetooth hoje (`pubspec.yaml`, sem dependência de BLE).
+- **Login no mesmo aparelho:** o `truthid://` abre o app e o resultado volta ao navegador do próprio celular, o único que tem o cookie da interação; o navegador do atacante não recebe nada. Só fecha com três condições (auditor, 2026-12-08, raciocínio sem teste):
+  - o vínculo é pelo **cookie da interação** (HttpOnly), nunca por `uid` ou `state` na URL; **não verificado** que o navegador do celular o envia na navegação vinda do app (SameSite, navegador padrão diferente do que iniciou o login);
+  - a ponte **desliga o POST direto do celular** (`approval_screen.dart:159-170`) para esse cliente; senão o atacante usa o caminho do QR e nada muda. Isso tira o login pelo computador, o uso normal de um forge, então o ganho real é menor que o texto sugere;
+  - o retorno ao navegador é por link `https` (App Link), não por esquema custom: o `truthid://` tem `autoVerify="false"` (`AndroidManifest.xml:35-40`), e qualquer app pode registrá-lo.
+  
+  **O fluxo não existe no app** (lido): `deep_link_router.dart:41-43` despacha `truthid://auth` para a `ApprovalScreen`, mas ela só lê o desafio como `Map` e responde por POST ao `callbackUrl`; o retorno por deep link existe só em `sign-request` e `sign-message`. Que o dispatch de `auth` hoje lance erro de tipo (String no lugar de `Map`) é **inferência, não executei**. O fechamento é código novo no app.
+- **Prova de proximidade** (Bluetooth, como o FIDO "hybrid"): fecha o relay **remoto** e também o computador; um relay físico do Bluetooth ainda passa (de memória, não conferi a especificação). É a mais pesada. O app não tem Bluetooth hoje (`pubspec.yaml`, sem dependência de BLE; o manifest só pede INTERNET, CAMERA e USE_BIOMETRIC).
+- **Regra geral:** o relay funciona porque a pessoa é o canal. Qualquer código que passe por ela (do navegador ao celular ou do celular ao navegador, como um número de 6 dígitos) é repassado pela página-isca. Só um canal fora do humano (mesmo aparelho ou proximidade) amarra. É o mesmo problema do QRLJacking (citado de memória).
 
 **Correção:** a versão anterior deste ADR propunha "number matching" como solução. **Não fecha o C1** (confiança média, raciocínio, sem teste): o atacante repassa o número da sessão dele para a página-isca e a vítima o digita. Ele protege contra aprovação às cegas, não contra relay.
 
 **Decisão do dono (2026-12-08): aceitar o risco residual só para a prova de conceito (P-03).**
-- **Medidas parciais na ponte, que reduzem e não eliminam:** `frame-ancestors 'none'`; mostrar o QR só após um gesto do usuário; renovar o QR a cada poucos segundos (cada novo QR invalida o anterior); e mostrar no navegador "isto vai logar você em <forge>".
-- **Condição de validade:** o Forgejo da prova de conceito não tem usuário real nem dado que importe. Antes de abrir o forge a alguém além do dono e de testadores avisados, o risco volta à decisão. O que decide o dano de um relay é o que o Forgejo exige para criar token de API e chave SSH (reautenticação): **não li**.
-- **Dizer o risco na ponte:** o texto da tela de login e o README da ponte afirmam que o login por QR não protege contra relay.
+- **Medidas parciais na ponte. Quase nenhuma reduz o relay em tempo real** (auditor, raciocínio sem teste):
+  - `frame-ancestors 'none'`: higiene contra clickjacking; o relay não usa iframe.
+  - QR só após um gesto: um navegador automatizado faz o gesto; só barra QR pré-gerado.
+  - QR que renova: o atacante repassa o QR novo; só barra QR estático, e renovar rápido demais derruba login legítimo em voo (TTL de 30 s, `approval_screen.dart:67`, latência não medida).
+  - Texto "isto vai logar você em <forge>": quem controla a tela da vítima num relay é o atacante; serve para o dono e os testadores, **ninguém conta com ele como defesa**.
+- **O que reduz de fato nesta prova de conceito** (reduz quem pode ser vítima e o dano): lista de permitidos por `identityId`, registro local fechado, admin criado por CLI (não por OIDC), sessão curta no Forgejo e na ponte. O auto-registro hoje deixa qualquer identidade TruthID criar conta (seção "Conta local e admissão"), então **a lista de permitidos é pré-condição desta aceitação**, e não pendência aberta.
+- **Condição de validade:** o Forgejo da prova de conceito não tem usuário real nem dado que importe, e a ponte guarda só chaves de teste (a chave de assinatura e o segredo do cliente também não podem importar). "Testadores avisados" são pessoas listadas pelo dono, com o aviso registrado por ele. Antes de qualquer outro acesso, o risco volta à decisão, **registrada na pendência P-08 do `PENDING.md`, que não fecha junto com a P-06**. O que decide o dano de um relay é o que o Forgejo exige para criar token de API e chave SSH (reautenticação), e se o primeiro login OIDC vira admin: **não li**.
+- **Trava técnica proposta (não implementada):** a ponte recusa subir sem uma variável explícita (por exemplo `TRELLIS_POC_RELAY_ACCEPTED=1`) e sem a lista de permitidos configurada, para que abrir o forge seja um ato visível.
+- **Dizer o risco na ponte:** o README da ponte afirma que o login por QR não protege contra relay. O texto da tela de login só informa quem usa a ponte legítima (ver acima).
 - **Fechamento real:** pendência no truthid para o login no mesmo aparelho (e, depois, proximidade); sem prazo.
 
 ## Decisão (proposta)
@@ -81,7 +93,7 @@ Medido em 2026-12-08 (GitHub e registro npm):
 - **TTL de 30 s:** o celular cria a sessão on-chain **antes** de responder (`approval_screen.dart:243-293`) e só confere o TTL no toque (`:181`); o SDK confere quando o POST chega. Um bundler lento faz o login negar sem culpa do usuário, e o celular ignora o status HTTP do POST e mostra "concluído" (`:164-170`). Latência **não medida**; o `ttlMs` e a mensagem no navegador dependem dela.
 - **Sessões que a ponte não derruba:** sessões, tokens e chaves SSH já criados no Forgejo persistem depois da revogação de um dispositivo.
 - **Uma só instância:** nonces, interações e, com o armazenamento padrão, códigos de autorização em memória. Reiniciar derruba logins em andamento. Réplicas ficam fora da v1.
-- **Rastro do relay:** cada tentativa deixa uma sessão on-chain criada pelo celular da vítima, visível e revogável no app. Pista de detecção, não defesa.
+- **Rastro do relay:** cada tentativa deixa uma sessão on-chain criada pelo celular da vítima, visível e revogável no app (**não conferi** que `sessions_screen.dart` lista e revoga). Pista de detecção, não defesa.
 - **Não medido:** PKCE com o Forgejo, expiração do `id_token`, `ACCOUNT_LINKING`, se o primeiro login OIDC numa instância vazia vira admin, e tudo com o TruthID real e navegador. Os resultados de C5 e C6 da medição vieram do `Location` e da lista de usuários, não do `/user/settings`.
 
 ## Consequências

@@ -11,5 +11,6 @@ Decisões em aberto, vindas do `SPEC.md`. Marque como resolvida citando o ADR.
 | P-04 | Vale manter um projeto próprio? | Etapa 4; preferir contribuir a um projeto existente se bastar |
 | P-05 | Marca e domínio | O nome `trellis` tem homônimos conhecidos |
 | P-07 | Medir o ritmo real de releases do Forgejo | Hoje só a política e o calendário foram lidos; o Gitea teve a cadência medida pela API (18 releases em 12 meses). Sem isso, a comparação do ADR 0005 é assimétrica. Não bloqueia nada |
+| P-08 | Rever o risco aceito do C1 (relay de QR) antes de abrir o forge a alguém além do dono e de testadores listados | ADR 0006. Não fecha junto com a P-06. Pré-condições da aceitação: lista de permitidos por `identityId`, registro local fechado, admin por CLI, chaves de teste. Fechamento real do relay: login no mesmo aparelho (código novo no app do TruthID, com cookie da interação e POST desligado) ou proximidade; pendência ainda não aberta no truthid |
 
 Resolvidas: nome (ADR 0001), licença (ADR 0002), objetivo da v1 (P-02, ADR 0003), base tecnológica (P-01, ADR 0005).

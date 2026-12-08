@@ -8,7 +8,8 @@ Mais recente no topo.
 - **Leitura**: `approval_screen.dart:112-150` e `:345-349`, `AndroidManifest.xml`, `pubspec.yaml` do truthid. Não li o fluxo de deep link de login (só vi que o canal existe para `sign-request` e `sign-message`) nem o que o Forgejo exige para criar token e chave SSH.
 - **Correção minha**: o ADR 0006 tratava o "number matching" como o que fecharia o C1. Não fecha (o atacante repassa o número); só login no mesmo aparelho (não cobre computador) e proximidade fecham. Raciocínio, sem teste.
 - **Decisão do dono**: aceitar o risco só para a prova de conceito (P-03), com medidas parciais e condição de revisão antes de abrir o forge a usuário real; fechamento real como pendência do truthid (não aberta lá, é outro repo).
-- **Fica**: o ADR 0006 volta ao `security-auditor` antes de qualquer código (achados importantes seguem abertos); pendência no truthid; ler o que o Forgejo exige para token e chave SSH.
+- **Auditoria da revisão (`security-auditor`, PR #15)**: 0 críticos, 3 importantes, 4 sugestões, todos aplicados no ADR e no PENDING por pedido do dono ("tudo"). I1: o login no mesmo aparelho só fecha com cookie da interação, POST direto desligado e retorno por App Link, e o fluxo não existe no app (só o dispatch `truthid://auth`). I2: a revisão do risco virou a P-08, que não fecha com a P-06, e a lista de permitidos virou pré-condição. I3: BLE fecha só o relay remoto. As medidas parciais do ADR quase não reduzem o relay em tempo real. Tudo é raciocínio do auditor, sem teste; ele não executou nada.
+- **Fica**: o delta de segurança desta rodada volta ao `security-auditor` antes do merge; os achados importantes anteriores (admissão, RPC, chave, sessão, conta local) seguem abertos; pendência no truthid (ainda não aberta); ler o que o Forgejo exige para token e chave SSH.
 
 ### 2026-12-08 — Sessão 3 (Etapa 2 do SPEC: objetivo)
 
