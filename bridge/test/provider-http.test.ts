@@ -144,7 +144,9 @@ describe("provedor OIDC em servidor real", () => {
     });
     expect({ status: r.status, erro: ((await r.json()) as { error?: string }).error }).toEqual({
       status: 400,
-      erro: "unauthorized_client", // medido no CI, run 48127636680: o cliente não tem o grant
+      // Medido no CI: com `scopes: ["openid"]` o servidor nem oferece o grant (run
+      // 48128086555); antes dessa mudança era `unauthorized_client` (run 48127636680).
+      erro: "unsupported_grant_type",
     });
   });
 
