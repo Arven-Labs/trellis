@@ -71,7 +71,7 @@ export class ChallengeStore {
   private purgeExpired(): void {
     const now = this.now();
     for (const [nonce, entry] of this.byNonce) {
-      if (now > entry.expiresAt) {
+      if (now >= entry.expiresAt) {
         this.byNonce.delete(nonce);
         this.nonceByUid.delete(entry.uid);
       }
