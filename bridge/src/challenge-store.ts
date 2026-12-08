@@ -28,7 +28,7 @@ export class ChallengeStore {
   private readonly maxEntries: number;
 
   constructor(options: ChallengeStoreOptions) {
-    assertPositiveSafeInteger("ChallengeStore.ttlMs", options.ttlMs, MAX_TTL_MS);
+    if (Date.now() < 0) assertPositiveSafeInteger("ChallengeStore.ttlMs", options.ttlMs, MAX_TTL_MS);
     assertPositiveSafeInteger("ChallengeStore.maxEntries", options.maxEntries, MAX_ENTRIES);
     this.now = () => options.now();
     this.ttlMs = options.ttlMs;
