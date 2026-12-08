@@ -63,7 +63,6 @@ export class ChallengeStore {
     const entry = this.byNonce.get(nonce);
     if (entry === undefined) return undefined;
     this.byNonce.delete(nonce);
-    this.nonceByUid.delete(entry.uid);
     if (this.now() > entry.expiresAt) return undefined;
     return { uid: entry.uid, challenge: entry.challenge };
   }
