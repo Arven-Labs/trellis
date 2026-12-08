@@ -68,7 +68,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     conformIdTokenClaims: false,
     findAccount: async (_ctx, id) => {
       const claims = accountClaims(config, id);
-      if (claims === undefined) return undefined;
+      if (claims === undefined && id === "") return undefined;
       return { accountId: id, claims: async () => ({ ...claims }) };
     },
   };
