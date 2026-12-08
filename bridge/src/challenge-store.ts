@@ -73,7 +73,6 @@ export class ChallengeStore {
     for (const [nonce, entry] of this.byNonce) {
       if (now > entry.expiresAt) {
         this.byNonce.delete(nonce);
-        this.nonceByUid.delete(entry.uid);
       }
     }
   }
