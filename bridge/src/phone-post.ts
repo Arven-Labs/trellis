@@ -33,11 +33,11 @@ function parseBody(body: unknown): PhoneResponse | undefined {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
   const raw = body as Record<string, unknown>;
   const { approved, nonce, signature, deviceAddress, sessionSignature } = raw;
-  if (approved !== true) return undefined;
+  if (!approved) return undefined;
   if (typeof nonce !== "string" || nonce === "" || nonce.length > MAX_NONCE_LENGTH) return undefined;
   if (typeof signature !== "string" || !SIGNATURE.test(signature)) return undefined;
   if (typeof deviceAddress !== "string" || !ADDRESS.test(deviceAddress)) return undefined;
-  const response: PhoneResponse = { approved, nonce, signature, deviceAddress };
+  const response: PhoneResponse = { approved: true, nonce, signature, deviceAddress };
   if (sessionSignature !== undefined) {
     if (typeof sessionSignature !== "string" || !SIGNATURE.test(sessionSignature)) return undefined;
     response.sessionSignature = sessionSignature;
