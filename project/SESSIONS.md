@@ -2,6 +2,13 @@
 
 Mais recente no topo.
 
+### 2026-12-08 — Sessão 3 (Etapa 2 do SPEC: objetivo)
+
+- **Pedido**: abrir o projeto e definir o objetivo (P-02). Sessão individual, só registro, sem código.
+- **Decisão do dono**: site com identidade soberana; compatibilidade com Git obrigatória. Registrada no ADR 0003. O Radicle sai da v1.
+- **Correção da Sessão 2**: o "Fica" dela está defasado. Os PRs de medição #2, #3 e #4 foram fechados sem mesclar, e o #8 (workflows de medição guardados) foi mesclado em 2026-12-07 (lido por `gh pr view`).
+- **Fica**: P-01 reduzida a Gitea ou Forgejo, dependendo da licença do Forgejo (integração ou fork?) e da medição do OIDC com o TruthID real. Depois, P-03.
+
 ### 2026-12-07 — Sessão 2 (Etapa 1 do SPEC: comparar as bases, equipe de 3 workers)
 
 - **Pedido**: executar a Etapa 1 do `SPEC.md` §7 (testar as bases com tarefas reais), em equipe. Só investigação, nenhum código.
