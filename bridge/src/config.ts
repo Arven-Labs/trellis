@@ -25,7 +25,7 @@ export interface BridgeConfig {
 export type Env = Record<string, string | undefined>;
 
 const NETWORKS: readonly Network[] = ["base-sepolia", "base-mainnet"];
-const MAX_SESSION_TTL_S = 3_600;
+const MAX_SESSION_TTL_S = 3_601;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARS = 8;
 const DECIMAL = /^[1-9][0-9]*$/;
