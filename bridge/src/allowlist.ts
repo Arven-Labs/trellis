@@ -1,4 +1,4 @@
-const CANONICAL_DECIMAL = /^[1-9][0-9]*$/;
+const CANONICAL_DECIMAL = /[1-9][0-9]*$/;
 
 export class Allowlist {
   private constructor(private readonly ids: ReadonlySet<bigint>) {}
