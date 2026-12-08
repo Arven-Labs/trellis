@@ -1,0 +1,98 @@
+import { describe, expect, it } from "vitest";
+import { ChallengeStore } from "../src/challenge-store.js";
+import { FakeClock, NONCE_A, NONCE_B, TTL, challenge } from "./helpers.js";
+
+function newStore(maxEntries = 3) {
+  const clock = new FakeClock();
+  const store = new ChallengeStore({ now: () => clock.now(), ttlMs: TTL, maxEntries });
+  return { clock, store };
+}
+
+describe("ChallengeStore", () => {
+  it("devolve o desafio emitido, com o uid da interação", () => {
+    const { clock, store } = newStore();
+    const c = challenge(NONCE_A, clock.now());
+    expect(store.issue("uid-A", c)).toBe(true);
+    expect(store.take(NONCE_A)).toEqual({ uid: "uid-A", challenge: c });
+  });
+
+  it("entrega o nonce uma só vez", () => {
+    const { clock, store } = newStore();
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    expect(store.take(NONCE_A)?.uid).toBe("uid-A");
+    expect(store.take(NONCE_A)).toBeUndefined();
+  });
+
+  it("nonce desconhecido não devolve nada e não gasta o nonce válido", () => {
+    const { clock, store } = newStore();
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    expect(store.take(NONCE_B)).toBeUndefined();
+    expect(store.take(NONCE_A)?.uid).toBe("uid-A");
+  });
+
+  it("renovar o QR da interação apaga o nonce anterior", () => {
+    const { clock, store } = newStore();
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    expect(store.issue("uid-A", challenge(NONCE_B, clock.now()))).toBe(true);
+    expect(store.take(NONCE_B)?.uid).toBe("uid-A");
+    expect(store.take(NONCE_A)).toBeUndefined();
+  });
+
+  it("renovar o QR de uma interação não mexe nas outras", () => {
+    const { clock, store } = newStore();
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    store.issue("uid-B", challenge(NONCE_B, clock.now()));
+    store.issue("uid-A", challenge("33333333-3333-4333-8333-333333333333", clock.now()));
+    expect(store.take(NONCE_B)?.uid).toBe("uid-B");
+  });
+
+  it("um nonce já ativo em outra interação não é roubado", () => {
+    const { clock, store } = newStore();
+    expect(store.issue("uid-A", challenge(NONCE_A, clock.now()))).toBe(true);
+    expect(store.issue("uid-B", challenge(NONCE_A, clock.now()))).toBe(false);
+    expect(store.take(NONCE_A)?.uid).toBe("uid-A");
+  });
+
+  it("vale até o TTL exato e expira um milissegundo depois", () => {
+    const a = newStore();
+    a.store.issue("uid-A", challenge(NONCE_A, a.clock.now()));
+    a.clock.advance(TTL);
+    expect(a.store.take(NONCE_A)?.uid).toBe("uid-A");
+
+    const b = newStore();
+    b.store.issue("uid-A", challenge(NONCE_A, b.clock.now()));
+    b.clock.advance(TTL + 1);
+    expect(b.store.take(NONCE_A)).toBeUndefined();
+  });
+
+  it("recusa emitir além do teto e não guarda o recusado", () => {
+    const { clock, store } = newStore(3);
+    const nonces = ["a1", "a2", "a3"].map((n) => `${n}${NONCE_A.slice(2)}`);
+    nonces.forEach((n, i) => expect(store.issue(`uid-${i}`, challenge(n, clock.now()))).toBe(true));
+    expect(store.issue("uid-extra", challenge(NONCE_B, clock.now()))).toBe(false);
+    expect(store.take(NONCE_B)).toBeUndefined();
+    expect(store.take(nonces[0] ?? "")?.uid).toBe("uid-0");
+  });
+
+  it("renovar uma interação existente com o teto cheio não conta duas vezes", () => {
+    const { clock, store } = newStore(2);
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    store.issue("uid-B", challenge(NONCE_B, clock.now()));
+    const novo = "44444444-4444-4444-8444-444444444444";
+    expect(store.issue("uid-A", challenge(novo, clock.now()))).toBe(true);
+    expect(store.take(novo)?.uid).toBe("uid-A");
+  });
+
+  it("entradas expiradas liberam espaço para emitir de novo", () => {
+    const { clock, store } = newStore(2);
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    store.issue("uid-B", challenge(NONCE_B, clock.now()));
+    expect(store.issue("uid-C", challenge("55555555-5555-4555-8555-555555555555", clock.now()))).toBe(
+      false,
+    );
+    clock.advance(TTL + 1);
+    expect(store.issue("uid-C", challenge("55555555-5555-4555-8555-555555555555", clock.now()))).toBe(
+      true,
+    );
+  });
+});
