@@ -12,7 +12,12 @@ export interface SdkLikeClient {
 // Só repassa. Não engole a exceção do cliente: quem chama (`handlePhonePost`) nega.
 export function sdkVerifier(client: SdkLikeClient): Verifier {
   return {
-    verify: ({ challenge, response, ttlMs }) =>
-      client.verifyAuthResponse({ challenge, response, ttlMs }),
+    verify: async ({ challenge, response, ttlMs }) => {
+      try {
+        return await client.verifyAuthResponse({ challenge, response, ttlMs });
+      } catch {
+        return { valid: false };
+      }
+    },
   };
 }
