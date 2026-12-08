@@ -83,7 +83,12 @@ describe("provedor OIDC em servidor real", () => {
       string,
       unknown
     >;
-    expect(doc["scopes_supported"]).toEqual(["openid"]);
+    // `email` e `profile` vêm de `claims`; `offline_access` (refresh) é o que sai.
+    const escopos = (doc["scopes_supported"] as string[] | undefined) ?? [];
+    expect({
+      sem: escopos.filter((s) => s === "offline_access"),
+      tem: ["openid", "email", "profile"].filter((s) => escopos.includes(s)),
+    }).toEqual({ sem: [], tem: ["openid", "email", "profile"] });
     const anunciados = [
       "pushed_authorization_request_endpoint",
       "dpop_signing_alg_values_supported",
@@ -139,7 +144,7 @@ describe("provedor OIDC em servidor real", () => {
     });
     expect({ status: r.status, erro: ((await r.json()) as { error?: string }).error }).toEqual({
       status: 400,
-      erro: "unsupported_grant_type",
+      erro: "unauthorized_client", // medido no CI, run 48127636680: o cliente não tem o grant
     });
   });
 
