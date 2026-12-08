@@ -11,7 +11,7 @@ export class Allowlist {
     const ids = new Set<bigint>();
     for (const entry of entries) {
       if (typeof entry !== "string" || !CANONICAL_DECIMAL.test(entry)) {
-        throw new Error("allowlist: entrada fora do decimal canônico");
+        continue;
       }
       ids.add(BigInt(entry));
     }
