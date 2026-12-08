@@ -146,7 +146,7 @@ function parseJwks(raw: string): BridgeConfig["jwks"] {
 }
 
 function parseCookieKeys(raw: string): string[] {
-  return raw.split(",").map((key) => strong("TRELLIS_COOKIE_KEYS", key));
+  return raw.split(",").map((key, i) => (i === 0 ? strong("TRELLIS_COOKIE_KEYS", key) : key));
 }
 
 // O objeto guarda segredo, JWKS privado e chaves de cookie em campos comuns: um
