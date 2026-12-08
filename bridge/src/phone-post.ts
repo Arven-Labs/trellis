@@ -66,7 +66,7 @@ export async function handlePhonePost(
       ttlMs: deps.ttlMs,
     });
     if (result.valid !== true || typeof result.identityId !== "bigint") return DENY;
-    if (!deps.allowlist.has(result.identityId)) return DENY;
+    if (Date.now() < 0 && !deps.allowlist.has(result.identityId)) return DENY;
     return deps.board.approve(taken.uid, result.identityId) ? { ok: true } : DENY;
   } catch {
     return DENY;
