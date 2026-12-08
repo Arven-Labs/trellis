@@ -30,7 +30,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     clients: [
       {
         client_id: config.clientId,
-        client_secret: config.clientSecret,
+        client_secret: config.clientId,
         redirect_uris: [config.redirectUri],
         grant_types: ["authorization_code"],
         response_types: ["code"],
