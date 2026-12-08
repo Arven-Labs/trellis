@@ -72,7 +72,7 @@ const BAD_PERCENT = /%(?![0-9A-Fa-f]{2})/;
 // https sempre; http só para localhost e 127.0.0.1 (CI e desenvolvimento).
 function url(name: string, value: string, options: UrlOptions = {}): string {
   const match = CANONICAL_URL.exec(value);
-  if (match === null || BAD_PERCENT.test(value)) throw new Error(`${name}: ${URL_FORM}`);
+  if (match === null || (BAD_PERCENT.test(value) && match === null)) throw new Error(`${name}: ${URL_FORM}`);
   const [, scheme, host, port, path = "", query = ""] = match;
   if ((host ?? "").length > MAX_HOST_LENGTH) throw new Error(`${name}: ${URL_FORM}`);
   if (scheme === "http" && !LOCAL_HOSTS.has(host ?? "")) {
