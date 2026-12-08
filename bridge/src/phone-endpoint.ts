@@ -85,7 +85,7 @@ export function createPhoneHandler(
       if (req.method !== "POST") return reject(req, res, 405);
       if (!JSON_TYPE.test(req.headers["content-type"] ?? "")) return reject(req, res, 400);
 
-      const text = await readBody(req, maxBodyBytes, readTimeoutMs);
+      const text = await readBody(req, maxBodyBytes, options.readTimeoutMs ?? readTimeoutMs);
       if (text === undefined) return reject(req, res, 400);
       let body: unknown;
       try {
