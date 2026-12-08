@@ -1,0 +1,307 @@
+name: medicao-forgejo-registro
+
+# MEDICAO DESCARTAVEL (trellis, ADR 0006): NAO MESCLAR. Vive so na branch mut/medicao-forgejo-registro.
+# Pergunta: o que o Forgejo 15.0.12 faz, medido, com as opcoes de registro, o primeiro usuario e
+# a criacao de token por uma sessao OIDC? (As hipoteses vem da LEITURA do codigo, PR #16.)
+# CONDICAO DO AMBIENTE (vale para toda conclusao): provedor OIDC de teste (mock-oauth2-server) que
+# injeta os claims que pedimos, SQLite, HTTP local, curl no lugar de navegador. Mede o Forgejo
+# com essa config, nao o TruthID nem a ponte. Nada de dado pessoal: usuarios sinteticos
+# @bridge.invalid, senhas geradas e mascaradas.
+# Os passos tem continue-on-error: a prova e o texto do log, nao a cor.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      FG_VERSION: "15.0.12"
+      OIDC_IMG: ghcr.io/navikt/mock-oauth2-server:7.0.2
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: "0 ambiente, imagens, biblioteca"
+        timeout-minutes: 10
+        run: |
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          docker --version; jq --version
+          IMG=""
+          for reg in codeberg.org data.forgejo.org; do
+            docker pull "$reg/forgejo/forgejo:$FG_VERSION" && { IMG="$reg/forgejo/forgejo:$FG_VERSION"; break; }
+          done
+          echo "IMG=$IMG"
+          docker image inspect "$IMG" --format 'id={{.Id}} digests={{json .RepoDigests}}'
+          docker run --rm --entrypoint forgejo "$IMG" --version
+          PW=$(openssl rand -hex 16); SEC=$(openssl rand -hex 16)
+          echo "::add-mask::$PW"; echo "::add-mask::$SEC"
+          { echo "IMG=$IMG"; echo "PW=$PW"; echo "SEC=$SEC"; } >> "$GITHUB_ENV"
+          echo "127.0.0.1 oidc" | sudo tee -a /etc/hosts >/dev/null
+          docker network create gnet >/dev/null
+          docker run -d --name oidc --network gnet -p 8080:8080 "$OIDC_IMG" >/dev/null
+          for i in $(seq 1 60); do curl -fsS -o /dev/null http://oidc:8080/default/.well-known/openid-configuration && break; sleep 2; done
+          curl -sS http://oidc:8080/default/.well-known/openid-configuration | jq -c '{issuer,authorization_endpoint,token_endpoint,jwks_uri}'
+          echo "--- flags do add-oauth (confere --admin-group e --group-claim-name na versao medida)"
+          docker run --rm --entrypoint forgejo "$IMG" admin auth add-oauth --help 2>&1 | grep -iE 'group|scopes|auto-discover' || true
+          cat > "$RUNNER_TEMP/lib.sh" <<'LIBEOF'
+          BASE=http://localhost:3000
+          URL=http://oidc:8080/default/.well-known/openid-configuration
+          hdr() { printf '\n##### %s\n' "$*"; }
+          fx() { docker exec -u git forge forgejo "$@" 2>&1; }
+          # forge_up [VAR=valor ...]  (instancia nova e vazia; ENABLE_AUTO_REGISTRATION e USERNAME=nickname sempre)
+          forge_up() {
+            docker rm -f forge >/dev/null 2>&1
+            local envs=() kv
+            for kv in "$@"; do envs+=(-e "$kv"); done
+            docker run -d --name forge --network gnet -p 3000:3000 \
+              -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__database__DB_TYPE=sqlite3 \
+              -e FORGEJO__server__DOMAIN=localhost -e FORGEJO__server__ROOT_URL=http://localhost:3000/ \
+              -e FORGEJO__server__DISABLE_SSH=true \
+              -e FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION=true \
+              -e FORGEJO__oauth2_client__USERNAME=nickname \
+              -e FORGEJO__webhook__ALLOWED_HOST_LIST=private,loopback \
+              "${envs[@]}" "$IMG" >/dev/null
+            local i
+            for i in $(seq 1 90); do curl -fsS -o /dev/null $BASE/api/healthz && break; sleep 2; done
+            echo "forge pronto: $(curl -sS $BASE/api/healthz | head -c 80)"
+          }
+          make_admin() { fx admin user create --admin --username adm --password "$PW" --email adm@bridge.invalid --must-change-password=false | tail -1; }
+          # add_source [flags extras do add-oauth]
+          add_source() {
+            fx admin auth add-oauth --name src --provider openidConnect --key c --secret "$SEC" \
+              --auto-discover-url $URL --scopes openid --scopes email --scopes profile "$@" | tail -2
+          }
+          # login JAR SUB CLAIMS_JSON  -> imprime os 4 passos; $LOGIN_CODE = HTTP de /user/settings com a sessao
+          login() {
+            local jar="$1" sub="$2" claims="$3" loc cb
+            rm -f "$jar"
+            loc=$(curl -sS -c "$jar" -b "$jar" -o /dev/null -D - "$BASE/user/oauth2/src" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "1) /user/oauth2/src -> ${loc%%\?*}"
+            cb=$(curl -sS -o /dev/null -D - -X POST --data-urlencode "username=$sub" --data-urlencode "claims=$claims" "$loc" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+            echo "2) provedor -> ${cb%%\?*}"
+            curl -sS -c "$jar" -b "$jar" -o "$jar.body" -D - "$cb" | tr -d '\r' | grep -iE '^(HTTP|location)' | sed 's/^/3) callback: /'
+            LOGIN_CODE=$(curl -sS -b "$jar" -o /dev/null -w '%{http_code}' "$BASE/user/settings")
+            echo "4) /user/settings com a sessao -> HTTP $LOGIN_CODE (200 logado; 303 mandado ao login)"
+            sed 's/<[^>]*>//g' "$jar.body" | grep -iE 'email|e-mail|username|error|invalid|required|link|register|disabled' | tr -s ' \n' | head -4
+          }
+          users_cli() { echo "--- forgejo admin user list"; fx admin user list; }
+          users_api() { echo "--- API admin/users"; curl -sS -u "adm:$PW" "$BASE/api/v1/admin/users?limit=50" | jq -c '[.[]|{id,login,is_admin,login_name,source_id}]'; }
+          warns() { echo "--- avisos do forge (lidos ANTES dos resultados)"; docker logs forge 2>&1 | grep -E '\[W\]|warn|not valid|fallback|invalid' | head -15; echo "--- fim dos avisos"; }
+          LIBEOF
+          echo "lib.sh escrito"
+
+      - name: "M1 padrao, sem admin criado: o 1o login OIDC vira admin? e o 2o?"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M1 (padrao, instancia vazia, sem admin por CLI)"
+          forge_up; add_source
+          echo "=== 1o login, sub=8001"; login j1 8001 '{"nickname":"tid-8001","email":"tid-8001@bridge.invalid","email_verified":true}'; users_cli
+          echo "=== 2o login, sub=8002"; login j2 8002 '{"nickname":"tid-8002","email":"tid-8002@bridge.invalid","email_verified":true}'; users_cli
+          warns
+
+      - name: "M2 admin criado por CLI antes: o 1o login OIDC fica sem admin?"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M2 (admin por CLI antes)"
+          forge_up; make_admin; add_source
+          echo "=== 1o login OIDC, sub=8003"; login j3 8003 '{"nickname":"tid-8003","email":"tid-8003@bridge.invalid","email_verified":true}'; users_api
+          warns
+
+      - name: "M3 DISABLE_REGISTRATION=true: o OIDC ainda cria conta? o formulario local fecha?"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M3 (DISABLE_REGISTRATION=true, admin por CLI)"
+          forge_up FORGEJO__service__DISABLE_REGISTRATION=true; make_admin; add_source
+          echo "=== login OIDC, sub=8004"; login j4 8004 '{"nickname":"tid-8004","email":"tid-8004@bridge.invalid","email_verified":true}'; users_api
+          echo "=== formulario local de cadastro"
+          c=$(curl -sS -o "$RUNNER_TEMP/signup.html" -w '%{http_code}' $BASE/user/sign_up); echo "GET /user/sign_up -> HTTP $c; campos user_name no HTML: $(grep -c 'name="user_name"' "$RUNNER_TEMP/signup.html")"
+          sed 's/<[^>]*>//g' "$RUNNER_TEMP/signup.html" | grep -iE 'registration|disabled|desativ' | tr -s ' \n' | head -3
+          warns
+
+      - name: "M4 ALLOW_ONLY_INTERNAL_REGISTRATION=true: o OIDC deixa de criar conta?"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M4 (ALLOW_ONLY_INTERNAL_REGISTRATION=true, admin por CLI)"
+          forge_up FORGEJO__service__ALLOW_ONLY_INTERNAL_REGISTRATION=true; make_admin; add_source
+          echo "=== login OIDC, sub=8005"; login j5 8005 '{"nickname":"tid-8005","email":"tid-8005@bridge.invalid","email_verified":true}'; users_api
+          warns
+
+      - name: "M5 fonte com --admin-group, usuario FORA do grupo, instancia vazia: ainda vira admin?"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M5 (--admin-group admins --group-claim-name groups, sem admin por CLI)"
+          forge_up; add_source --admin-group admins --group-claim-name groups
+          echo "=== 1o login, grupos=[users] (fora do grupo admin), sub=8006"
+          login j6 8006 '{"nickname":"tid-8006","email":"tid-8006@bridge.invalid","email_verified":true,"groups":["users"]}'; users_cli
+          warns
+
+      - name: "M6 ACCOUNT_LINKING disabled e auto, com conta local de mesmo nome e e-mail"
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          for mode in disabled auto; do
+            hdr "M6 (ACCOUNT_LINKING=$mode; conta local tid-9001 com o mesmo nome e e-mail, criada por CLI antes)"
+            forge_up FORGEJO__oauth2_client__ACCOUNT_LINKING=$mode; make_admin
+            fx admin user create --username tid-9001 --password "$(openssl rand -hex 16)" --email tid-9001@bridge.invalid --must-change-password=false | tail -1
+            add_source
+            echo "=== login OIDC com sub=9001, nickname e e-mail iguais aos da conta local"
+            login j7 9001 '{"nickname":"tid-9001","email":"tid-9001@bridge.invalid","email_verified":true}'; users_api
+            warns
+          done
+
+      - name: "M7 sessao OIDC (sem senha local) cria token de API pela web sem reautenticacao?"
+        if: always()
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; hdr "M7 (admin por CLI, login OIDC sub=8007, depois POST do formulario de token so com a sessao)"
+          forge_up; make_admin; add_source
+          login j8 8007 '{"nickname":"tid-8007","email":"tid-8007@bridge.invalid","email_verified":true}'
+          echo "=== pagina de aplicativos (formularios e campos)"
+          c=$(curl -sS -b j8 -c j8 -o "$RUNNER_TEMP/apps.html" -w '%{http_code}' $BASE/user/settings/applications); echo "GET /user/settings/applications -> HTTP $c"
+          grep -oE '<form[^>]*action="[^"]*"' "$RUNNER_TEMP/apps.html" | head -8
+          grep -oE 'name="(scope|name|_csrf)"[^>]*' "$RUNNER_TEMP/apps.html" | cut -c1-100 | sort | uniq -c | head -12
+          CSRF=$(grep -oE 'name="_csrf" value="[^"]+"' "$RUNNER_TEMP/apps.html" | head -1 | sed 's/.*value="//; s/"$//')
+          [ -z "$CSRF" ] && CSRF=$(grep -oE '<meta name="_csrf" content="[^"]+"' "$RUNNER_TEMP/apps.html" | head -1 | sed 's/.*content="//; s/"$//')
+          echo "csrf obtido: $([ -n "$CSRF" ] && echo sim || echo NAO)  (tamanho ${#CSRF})"
+          if [ -n "$CSRF" ]; then
+            for path in /user/settings/applications/tokens/new /user/settings/applications; do
+              pc=$(curl -sS -b j8 -c j8 -o "$RUNNER_TEMP/tok.html" -w '%{http_code}' -X POST \
+                --data-urlencode "_csrf=$CSRF" --data-urlencode "name=tok-m7" --data-urlencode "scope=all" "$BASE$path")
+              echo "POST $path (so com a sessao OIDC, sem senha) -> HTTP $pc"
+              sed 's/<[^>]*>//g' "$RUNNER_TEMP/tok.html" | grep -iE 'token|password|senha|error|erro' | tr -s ' \n' | head -3
+              echo "token 'tok-m7' listado depois? $(curl -sS -b j8 $BASE/user/settings/applications | grep -c 'tok-m7')"
+            done
+          fi
+          warns
+
+      - name: "R0 rodada 2: biblioteca extra (csrf)"
+        if: always()
+        timeout-minutes: 2
+        run: |
+          cat > "$RUNNER_TEMP/lib2.sh" <<'LIB2EOF'
+          # get_csrf ARQUIVO_HTML -> imprime o token (vazio se nao achou); tenta 4 formas
+          get_csrf() {
+            local f="$1" c
+            c=$(grep -oE 'name="_csrf" value="[^"]+"' "$f" | head -1 | sed 's/.*value="//; s/"$//')
+            [ -z "$c" ] && c=$(grep -oE '<meta name="_csrf" content="[^"]+"' "$f" | head -1 | sed 's/.*content="//; s/"$//')
+            [ -z "$c" ] && c=$(grep -oE "csrfToken: '[^']+'" "$f" | head -1 | sed "s/csrfToken: '//; s/'\$//")
+            [ -z "$c" ] && c=$(grep -oE '"csrfToken":"[^"]+"' "$f" | head -1 | sed 's/"csrfToken":"//; s/"\$//')
+            echo "$c"
+          }
+          csrf_names() { echo "formas de csrf na pagina (so nomes):"; grep -oiE '[A-Za-z_]*csrf[A-Za-z_]*' "$1" | sort | uniq -c | head -8; }
+          LIB2EOF
+          echo "lib2.sh escrito"
+
+      - name: "R1 senha local numa conta criada por OIDC (I1 do auditor), padrao e com manage_password desligado"
+        if: always()
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; source "$RUNNER_TEMP/lib2.sh"
+          for modo in padrao manage_password; do
+            hdr "R1 ($modo): login OIDC sub=8010, define senha em /user/settings/account, tenta Basic auth com ela"
+            if [ "$modo" = padrao ]; then forge_up; else forge_up FORGEJO__admin__EXTERNAL_USER_DISABLE_FEATURES=manage_password; fi
+            make_admin; add_source
+            login jr 8010 '{"nickname":"tid-8010","email":"tid-8010@bridge.invalid","email_verified":true}'
+            c=$(curl -sS -b jr -c jr -o "$RUNNER_TEMP/acc.html" -w '%{http_code}' $BASE/user/settings/account); echo "GET /user/settings/account -> HTTP $c"
+            CSRF=$(get_csrf "$RUNNER_TEMP/acc.html"); echo "csrf obtido: $([ -n "$CSRF" ] && echo sim || echo NAO)"; [ -z "$CSRF" ] && csrf_names "$RUNNER_TEMP/acc.html"
+            echo "campos de senha no formulario: $(grep -cE 'name="(password|retype|old_password)"' "$RUNNER_TEMP/acc.html")  (old_password presente: $(grep -c 'name="old_password"' "$RUNNER_TEMP/acc.html"))"
+            NEWPW="$(openssl rand -hex 12)Aa1!"; echo "::add-mask::$NEWPW"
+            pc=$(curl -sS -b jr -c jr -o "$RUNNER_TEMP/pw.html" -w '%{http_code}' -X POST --data-urlencode "_csrf=$CSRF" \
+              --data-urlencode "password=$NEWPW" --data-urlencode "retype=$NEWPW" $BASE/user/settings/account)
+            echo "POST /user/settings/account (sem old_password, so a sessao OIDC) -> HTTP $pc"
+            sed 's/<[^>]*>//g' "$RUNNER_TEMP/pw.html" | grep -iE 'password|senha|success|updated|error|not found|404' | tr -s ' \n' | head -3
+            bc=$(curl -sS -u "tid-8010:$NEWPW" -o "$RUNNER_TEMP/basic.json" -w '%{http_code}' $BASE/api/v1/user); echo "Basic auth tid-8010 com a senha nova na API -> HTTP $bc  login=$(jq -r '.login // empty' "$RUNNER_TEMP/basic.json" 2>/dev/null)"
+            warns
+          done
+
+      - name: "R2 2FA local (TOTP) barra o login OIDC? (S3 do auditor)"
+        if: always()
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; source "$RUNNER_TEMP/lib2.sh"
+          hdr "R2: login OIDC sub=8011, ativa TOTP, novo login OIDC com o mesmo sub (melhor esforco)"
+          forge_up; make_admin; add_source
+          login jt 8011 '{"nickname":"tid-8011","email":"tid-8011@bridge.invalid","email_verified":true}'
+          c=$(curl -sS -b jt -c jt -o "$RUNNER_TEMP/enr.html" -w '%{http_code}' $BASE/user/settings/security/two_factor/enroll); echo "GET .../two_factor/enroll -> HTTP $c"
+          CSRF=$(get_csrf "$RUNNER_TEMP/enr.html"); echo "csrf obtido: $([ -n "$CSRF" ] && echo sim || echo NAO)"
+          # rodada 3: candidatos em LINHA propria (uma linha = um texto), para nao juntar texto vizinho; so comprimentos sao impressos
+          sed 's/<[^>]*>/\n/g' "$RUNNER_TEMP/enr.html" | tr -d ' \t\r' | grep -E '^[A-Z2-7]{16,64}$' > "$RUNNER_TEMP/cands.txt"
+          echo "candidatos base32 (so comprimentos): $(awk '{printf "%d ", length($0)}' "$RUNNER_TEMP/cands.txt")"
+          SECRET=$(awk 'length($0)==32{print; exit}' "$RUNNER_TEMP/cands.txt"); [ -z "$SECRET" ] && SECRET=$(head -1 "$RUNNER_TEMP/cands.txt")
+          echo "segredo base32 usado: $([ -n "$SECRET" ] && echo "sim (${#SECRET} chars)" || echo NAO)"
+          echo "formulario de enroll: $(grep -oE '<form[^>]*enroll[^>]*>' "$RUNNER_TEMP/enr.html" | head -2 | cut -c1-140)"; echo "campos: $(grep -oE '<input[^>]*name="[^"]+"' "$RUNNER_TEMP/enr.html" | grep -oE 'name="[^"]+"' | sort -u | tr '\n' ' ')"
+          if [ -n "$SECRET" ]; then
+            CODE=$(S="$SECRET" python3 -I -c "
+          import os,base64,hmac,hashlib,struct,time
+          s=os.environ['S']; s+='='*(-len(s)%8)
+          k=base64.b32decode(s); c=struct.pack('>Q',int(time.time())//30)
+          h=hmac.new(k,c,hashlib.sha1).digest(); o=h[-1]&15
+          print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))")
+            pc=$(curl -sS -b jt -c jt -o "$RUNNER_TEMP/enr2.html" -w '%{http_code}' -X POST --data-urlencode "_csrf=$CSRF" --data-urlencode "passcode=$CODE" $BASE/user/settings/security/two_factor/enroll)
+            echo "POST enroll -> HTTP $pc"; sed 's/<[^>]*>//g' "$RUNNER_TEMP/enr2.html" | grep -iE 'two.?factor|enabled|invalid|error|scratch' | tr -s ' \n' | head -3
+            echo "=== novo login OIDC, mesmo sub=8011, jar novo"
+            login jt2 8011 '{"nickname":"tid-8011","email":"tid-8011@bridge.invalid","email_verified":true}'
+          fi
+          fx admin user list | sed -n 1,5p
+          warns
+
+      - name: "R3 ALLOW_ONLY_EXTERNAL_REGISTRATION=true (S4 do auditor)"
+        if: always()
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"
+          hdr "R3 (ALLOW_ONLY_EXTERNAL_REGISTRATION=true, admin por CLI): o OIDC cria conta? o formulario local fecha?"
+          forge_up FORGEJO__service__ALLOW_ONLY_EXTERNAL_REGISTRATION=true; make_admin; add_source
+          login j9 8012 '{"nickname":"tid-8012","email":"tid-8012@bridge.invalid","email_verified":true}'; users_api
+          c=$(curl -sS -o "$RUNNER_TEMP/signup2.html" -w '%{http_code}' $BASE/user/sign_up); echo "GET /user/sign_up -> HTTP $c; campos user_name: $(grep -c 'name="user_name"' "$RUNNER_TEMP/signup2.html")"
+          sed 's/<[^>]*>//g' "$RUNNER_TEMP/signup2.html" | grep -iE 'registration|disabled|external' | tr -s ' \n' | head -3
+          warns
+
+      - name: "R4 nova tentativa da M7: token de API so com a sessao OIDC"
+        if: always()
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          source "$RUNNER_TEMP/lib.sh"; source "$RUNNER_TEMP/lib2.sh"
+          hdr "R4 (admin por CLI, login OIDC sub=8013): acha o formulario de token e o csrf, e posta so com a sessao"
+          forge_up; make_admin; add_source
+          login jk 8013 '{"nickname":"tid-8013","email":"tid-8013@bridge.invalid","email_verified":true}'
+          c=$(curl -sS -b jk -c jk -o "$RUNNER_TEMP/app2.html" -w '%{http_code}' $BASE/user/settings/applications); echo "GET /user/settings/applications -> HTTP $c"
+          echo "--- todas as tags <form> (com ou sem action)"; grep -oE '<form[^>]*>' "$RUNNER_TEMP/app2.html" | cut -c1-160 | head -8
+          echo "--- inputs name= (contagem)"; grep -oE '<(input|select|textarea)[^>]*name="[^"]+"' "$RUNNER_TEMP/app2.html" | grep -oE 'name="[^"]+"' | sort | uniq -c | head -15
+          echo "--- trechos sobre token/scope"; sed 's/<[^>]*>/ /g' "$RUNNER_TEMP/app2.html" | tr -s ' \n' | grep -iE 'generate|token|scope' | head -6
+          CSRF=$(get_csrf "$RUNNER_TEMP/app2.html"); echo "csrf obtido: $([ -n "$CSRF" ] && echo sim || echo NAO)"; [ -z "$CSRF" ] && csrf_names "$RUNNER_TEMP/app2.html"
+          SC=$(grep -oE 'name="scope"[^>]*value="[^"]+"' "$RUNNER_TEMP/app2.html" | head -1 | sed 's/.*value="//; s/"$//'); echo "valor de scope achado: ${SC:-nenhum}"
+          # rodada 3: sem a trava do csrf (o R1 mostrou que o POST de conta funciona sem o campo)
+          for path in /user/settings/applications /user/settings/applications/tokens/new; do
+            pc=$(curl -sS -b jk -c jk -o "$RUNNER_TEMP/tok2.html" -w '%{http_code}' -X POST --data-urlencode "_csrf=$CSRF" \
+              --data-urlencode "name=tok-r4" --data-urlencode "scope=${SC:-all}" "$BASE$path")
+            echo "POST $path (so a sessao OIDC) -> HTTP $pc"
+            sed 's/<[^>]*>//g' "$RUNNER_TEMP/tok2.html" | grep -iE 'token|error|password|senha|not found' | tr -s ' \n' | head -3
+            echo "token 'tok-r4' listado depois? $(curl -sS -b jk $BASE/user/settings/applications | grep -c 'tok-r4')"
+          done
+          warns
+
+      - name: "9 logs do forge (ultima instancia)"
+        if: always()
+        run: docker logs forge 2>&1 | grep -iE 'oauth|oidc|email|error|warn|sign' | tail -30

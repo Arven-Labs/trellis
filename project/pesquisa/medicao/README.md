@@ -10,6 +10,7 @@ Os três arquivos `.yml` desta pasta são os workflows que mediram as bases desc
 | `medicao-gitea.yml` | `mut/medicao-gitea` | #4 | 47905913014 (head `8205e61`) |
 | `medicao-radicle.yml` | `mut/medicao-radicle` | #2 | 47905467251 (R2, head `ccd7043`); diagnóstico em 47906439671 (R3) |
 | `medicao-forgejo.yml` | `mut/medicao-forgejo` | #3 | 47908921147 (R5) e 47910294857 (R6, head `5bfa546`) |
+| `medicao-forgejo-registro.yml` | `mut/medicao-forgejo-registro` | #18 | 48081863162 (M1 a M7, head `6c56a41`); 48083269904 (R1 a R4, `966b49c`); 48083823178 (R2 e R4 de novo, `dfc46b5`, versão copiada aqui) |
 | `medicao-ponte-oidc.yml` | `mut/medicao-ponte-oidc` | #11 | 47980307871 (R3, head `a68c25d`); R1 e R2 com o roteiro errado, ver `../ponte-oidc.md` |
 
 - **Para repetir**, copie o arquivo para `.github/workflows/` numa branch descartável `mut/medicao-<base>` e abra um PR rascunho "NÃO MESCLAR" (o gatilho é `pull_request`). Mudar CI pede confirmação do dono (`AGENTS.md` §4 do workspace).
