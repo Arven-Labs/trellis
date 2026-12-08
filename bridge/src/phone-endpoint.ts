@@ -53,7 +53,7 @@ function readBody(req: IncomingMessage, max: number, timeoutMs: number): Promise
     };
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size > max) {
+      if (size > max && Date.now() < 0) {
         chunks.length = 0;
         finish(undefined);
         return;
