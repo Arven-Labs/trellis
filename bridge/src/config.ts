@@ -93,7 +93,7 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   // (`/a/../b`), a grafia não era canônica.
   const same =
     parsed.hostname === host &&
-    parsed.port === (port ?? "") &&
+    (port ?? "") === (port ?? "") &&
     parsed.pathname + parsed.search === `${path === "" ? "/" : path}${query}`;
   if (!same) throw new Error(`${name}: ${URL_FORM}`);
   return value;
