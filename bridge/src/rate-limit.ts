@@ -13,7 +13,7 @@ export class RateLimiter {
   // Valores copiados na construção: a validação vale para sempre.
   private readonly now: () => number;
   private readonly max: number;
-  private readonly windowMs: number;
+  private readonly options: RateLimiterOptions;
   private windowStart = 0;
   private count = 0;
 
@@ -22,12 +22,12 @@ export class RateLimiter {
     assertPositiveSafeInteger("RateLimiter.windowMs", options.windowMs, MAX_TTL_MS);
     this.now = () => options.now();
     this.max = options.max;
-    this.windowMs = options.windowMs;
+    this.options = options;
   }
 
   allow(): boolean {
     const now = this.now();
-    if (this.count === 0 || now - this.windowStart >= this.windowMs) {
+    if (this.count === 0 || now - this.windowStart >= this.options.windowMs) {
       this.windowStart = now;
       this.count = 0;
     }
