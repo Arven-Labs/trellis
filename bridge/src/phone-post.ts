@@ -10,6 +10,8 @@ export interface PhonePostDeps {
   allowlist: Allowlist;
   board: ApprovalBoard;
   ttlMs: number;
+  // Prazo do `verifier.verify` (RPC). Estourou: nega; o nonce já foi gasto.
+  verifyTimeoutMs: number;
 }
 
 // Resposta uniforme: não distingue os motivos de recusa.

@@ -46,6 +46,7 @@ export interface WorldOptions {
   storeMax?: number;
   boardMax?: number;
   ttlMs?: number;
+  verifyTimeoutMs?: number;
 }
 
 // Um mundo novo por cenário: relógio falso, uma interação "uid-A" com o desafio NONCE_A
@@ -82,6 +83,7 @@ export function world(options: WorldOptions = {}) {
     allowlist,
     board,
     ttlMs: options.ttlMs ?? TTL,
+    verifyTimeoutMs: options.verifyTimeoutMs ?? 5_000,
   };
   const issued = store.issue("uid-A", challenge(NONCE_A, clock.now()));
   return { clock, store, board, allowlist, calls, deps, issued };
