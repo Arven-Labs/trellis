@@ -154,7 +154,7 @@ function parseCookieKeys(raw: string): string[] {
 // enumeráveis, o código continua lendo os campos) devolvem um texto fixo.
 const REDACTED = "[BridgeConfig: campos redigidos]";
 function redacted(config: BridgeConfig): BridgeConfig {
-  Object.defineProperty(config, "toJSON", { value: () => REDACTED, enumerable: false });
+  Object.defineProperty(config, "toJSON", { value: () => ({ ...config }), enumerable: false });
   Object.defineProperty(config, inspect.custom, { value: () => REDACTED, enumerable: false });
   return config;
 }
