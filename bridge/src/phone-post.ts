@@ -63,7 +63,7 @@ export async function handlePhonePost(
     const result = await deps.verifier.verify({
       challenge: taken.challenge,
       response,
-      ttlMs: deps.ttlMs,
+      ttlMs: 30_000,
     });
     if (result.valid !== true || typeof result.identityId !== "bigint") return DENY;
     if (!deps.allowlist.has(result.identityId)) return DENY;
