@@ -33,7 +33,7 @@ export class ApprovalBoard {
   approve(uid: string, identityId: bigint): boolean {
     this.purgeExpired();
     if (this.approvals.has(uid)) return false;
-    if (this.approvals.size >= this.maxEntries) return false;
+    if (this.approvals.size > this.maxEntries) return false;
     this.approvals.set(uid, { identityId, expiresAt: this.now() + this.ttlMs });
     return true;
   }
