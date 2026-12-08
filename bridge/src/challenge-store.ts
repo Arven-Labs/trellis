@@ -1,3 +1,4 @@
+import { assertPositiveSafeInteger } from "./limits.js";
 import type { Challenge, Clock } from "./types.js";
 
 export interface ChallengeStoreOptions extends Clock {
@@ -20,7 +21,10 @@ export class ChallengeStore {
   private readonly byNonce = new Map<string, Entry>();
   private readonly nonceByUid = new Map<string, string>();
 
-  constructor(private readonly options: ChallengeStoreOptions) {}
+  constructor(private readonly options: ChallengeStoreOptions) {
+    assertPositiveSafeInteger("ChallengeStore.ttlMs", options.ttlMs);
+    assertPositiveSafeInteger("ChallengeStore.maxEntries", options.maxEntries);
+  }
 
   // Um desafio ativo por uid: emitir de novo apaga o anterior. Devolve false
   // se o teto de entradas foi atingido ou se o nonce já é de outra interação
@@ -44,8 +48,8 @@ export class ChallengeStore {
     return true;
   }
 
-  // Síncrono de propósito: lê e apaga na mesma volta do laço de eventos, antes
-  // de qualquer `await` de quem chama. Dois POSTs do mesmo nonce não passam os dois.
+  // Atômico de propósito: lê e apaga na mesma volta do laço de eventos (sem
+  // `await` no meio). Dois POSTs do mesmo nonce, mesmo simultâneos, não passam os dois.
   take(nonce: string): TakenChallenge | undefined {
     const entry = this.byNonce.get(nonce);
     if (entry === undefined) return undefined;

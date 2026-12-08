@@ -1,3 +1,4 @@
+import { assertPositiveSafeInteger } from "./limits.js";
 import type { Clock } from "./types.js";
 
 export interface ApprovalBoardOptions extends Clock {
@@ -13,7 +14,10 @@ interface Approval {
 export class ApprovalBoard {
   private readonly approvals = new Map<string, Approval>();
 
-  constructor(private readonly options: ApprovalBoardOptions) {}
+  constructor(private readonly options: ApprovalBoardOptions) {
+    assertPositiveSafeInteger("ApprovalBoard.ttlMs", options.ttlMs);
+    assertPositiveSafeInteger("ApprovalBoard.maxEntries", options.maxEntries);
+  }
 
   // Marca "uid aprovado com identityId". A 1ª aprovação da interação vale: uma
   // 2ª não troca a identidade. Devolve false se já existe ou se o teto foi atingido.

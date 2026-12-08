@@ -1,6 +1,7 @@
 import type { Allowlist } from "./allowlist.js";
 import type { ApprovalBoard } from "./approval-board.js";
 import type { ChallengeStore } from "./challenge-store.js";
+import { isPositiveSafeInteger } from "./limits.js";
 import type { PhoneResponse, Verifier } from "./types.js";
 
 export interface PhonePostDeps {
@@ -17,8 +18,12 @@ export interface PhonePostResult {
 }
 
 const DENY: PhonePostResult = { ok: false };
-const HEX = /^0x[0-9a-fA-F]+$/;
+// Tetos, não tamanhos exatos: a assinatura do celular tem 65 bytes (130 hex), mas
+// o tamanho exato não foi lido no pacote que a gera; um teto barra o corpo enorme
+// sem negar um login legítimo por palpite. O nonce é um UUID (36) emitido pela ponte.
+const SIGNATURE = /^0x[0-9a-fA-F]{1,130}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+const MAX_NONCE_LENGTH = 64;
 
 // O corpo vem de rede aberta e o SDK lê `approved` por veracidade ("false" passa):
 // a validação de esquema é feita aqui, antes de gastar o nonce e de chamar o SDK.
@@ -27,12 +32,12 @@ function parseBody(body: unknown): PhoneResponse | undefined {
   const raw = body as Record<string, unknown>;
   const { approved, nonce, signature, deviceAddress, sessionSignature } = raw;
   if (approved !== true) return undefined;
-  if (typeof nonce !== "string" || nonce === "") return undefined;
-  if (typeof signature !== "string" || !HEX.test(signature)) return undefined;
+  if (typeof nonce !== "string" || nonce === "" || nonce.length > MAX_NONCE_LENGTH) return undefined;
+  if (typeof signature !== "string" || !SIGNATURE.test(signature)) return undefined;
   if (typeof deviceAddress !== "string" || !ADDRESS.test(deviceAddress)) return undefined;
   const response: PhoneResponse = { approved, nonce, signature, deviceAddress };
   if (sessionSignature !== undefined) {
-    if (typeof sessionSignature !== "string" || !HEX.test(sessionSignature)) return undefined;
+    if (typeof sessionSignature !== "string" || !SIGNATURE.test(sessionSignature)) return undefined;
     response.sessionSignature = sessionSignature;
   }
   return response;
@@ -43,11 +48,13 @@ export async function handlePhonePost(
   deps: PhonePostDeps,
 ): Promise<PhonePostResult> {
   try {
+    // Sem TTL válido o SDK não aplicaria a janela de 30 s (`> NaN` é sempre false).
+    if (!isPositiveSafeInteger(deps.ttlMs)) return DENY;
     const response = parseBody(body);
     if (response === undefined) return DENY;
 
-    // Nenhum `await` antes daqui: o nonce é lido e apagado na mesma volta do
-    // laço de eventos, então dois POSTs simultâneos não passam os dois.
+    // `take` é atômico (lê e apaga na mesma volta do laço de eventos): dois
+    // POSTs simultâneos do mesmo nonce não passam os dois pelo verificador.
     const taken = deps.store.take(response.nonce);
     if (taken === undefined) return DENY;
 
