@@ -81,8 +81,8 @@ export function createPhoneHandler(
     try {
       // A cota conta toda requisição, antes de qualquer outra checagem: é ela que
       // protege o RPC e o CPU. O 429 não toca no store (o nonce não é gasto).
-      if (!limiter.allow()) return reject(req, res, 429);
       if (req.method !== "POST") return reject(req, res, 405);
+      if (!limiter.allow()) return reject(req, res, 429);
       if (!JSON_TYPE.test(req.headers["content-type"] ?? "")) return reject(req, res, 400);
 
       const text = await readBody(req, maxBodyBytes, readTimeoutMs);
