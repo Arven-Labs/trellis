@@ -140,7 +140,10 @@ describe("provedor OIDC em servidor real", () => {
       interacao: false,
       temToken: false,
     });
-    expect(visto).toContain("unsupported_response_type");
+    // Medido no CI (run 48130147823): `error=invalid_request` com a descrição abaixo,
+    // devolvido no fragmento da redirect_uri registrada (response_type=id_token usa fragmento).
+    expect(location).toMatch(/^https:\/\/forge\.example\.invalid\/user\/oauth2\/trellis\/callback#error=invalid_request&/);
+    expect(visto).toContain("requested+response_type+is+not+allowed+for+this+client");
     const basic = Buffer.from(`forgejo:${CLIENT_SECRET}`).toString("base64");
     const r = await fetch(`${base}/token`, {
       method: "POST",
