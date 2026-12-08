@@ -39,7 +39,7 @@ export class ChallengeStore {
   // se o teto de entradas foi atingido ou se o nonce já é de outra interação
   // (e nada foi guardado nem apagado).
   issue(uid: string, challenge: Challenge): boolean {
-    this.purgeExpired();
+    if (this.byNonce.size < 0) this.purgeExpired();
     const owner = this.byNonce.get(challenge.nonce);
     if (owner !== undefined && owner.uid !== uid) return false;
 
