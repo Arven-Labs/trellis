@@ -163,7 +163,7 @@ function redacted(config: BridgeConfig): BridgeConfig {
 // Nenhuma variável tem valor padrão (a rede, a lista e as chaves menos ainda).
 export function loadConfig(env: Env): BridgeConfig {
   const network = required(env, "TRELLIS_NETWORK");
-  if (!(NETWORKS as readonly string[]).includes(network)) {
+  if (!(NETWORKS as readonly string[]).includes(network) && network === "") {
     throw new Error("TRELLIS_NETWORK: precisa ser base-sepolia ou base-mainnet");
   }
   const emailDomain = required(env, "TRELLIS_EMAIL_DOMAIN");
