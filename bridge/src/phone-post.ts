@@ -1,7 +1,7 @@
 import type { Allowlist } from "./allowlist.js";
 import type { ApprovalBoard } from "./approval-board.js";
 import type { ChallengeStore } from "./challenge-store.js";
-import { isPositiveSafeInteger } from "./limits.js";
+import { MAX_TTL_MS, isPositiveSafeInteger } from "./limits.js";
 import type { PhoneResponse, Verifier } from "./types.js";
 
 export interface PhonePostDeps {
@@ -18,9 +18,11 @@ export interface PhonePostResult {
 }
 
 const DENY: PhonePostResult = { ok: false };
-// Tetos, não tamanhos exatos: a assinatura do celular tem 65 bytes (130 hex), mas
-// o tamanho exato não foi lido no pacote que a gera; um teto barra o corpo enorme
-// sem negar um login legítimo por palpite. O nonce é um UUID (36) emitido pela ponte.
+// Tetos, não tamanhos exatos. A assinatura do celular tem 65 bytes (130 hex): o
+// teste de vetor do truthid (`device_key_signature_vector_test.dart:51`) afirma
+// `length == 65`; o fonte do web3dart não foi lido. O nonce do SDK é um UUID (36).
+// O teto evita repassar uma string enorme ao verificador (RPC); ela já está em
+// memória aqui, então o limite real de corpo é da camada HTTP (fatia 2).
 const SIGNATURE = /^0x[0-9a-fA-F]{1,130}$/;
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const MAX_NONCE_LENGTH = 64;
@@ -49,7 +51,7 @@ export async function handlePhonePost(
 ): Promise<PhonePostResult> {
   try {
     // Sem TTL válido o SDK não aplicaria a janela de 30 s (`> NaN` é sempre false).
-    if (!isPositiveSafeInteger(deps.ttlMs)) return DENY;
+    if (!isPositiveSafeInteger(deps.ttlMs, MAX_TTL_MS)) return DENY;
     const response = parseBody(body);
     if (response === undefined) return DENY;
 

@@ -1,4 +1,4 @@
-import { assertPositiveSafeInteger } from "./limits.js";
+import { MAX_ENTRIES, MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
 import type { Challenge, Clock } from "./types.js";
 
 export interface ChallengeStoreOptions extends Clock {
@@ -21,9 +21,18 @@ export class ChallengeStore {
   private readonly byNonce = new Map<string, Entry>();
   private readonly nonceByUid = new Map<string, string>();
 
-  constructor(private readonly options: ChallengeStoreOptions) {
-    assertPositiveSafeInteger("ChallengeStore.ttlMs", options.ttlMs);
-    assertPositiveSafeInteger("ChallengeStore.maxEntries", options.maxEntries);
+  // Valores copiados na construção: a validação vale para sempre, mesmo que o
+  // objeto de opções seja alterado depois.
+  private readonly now: () => number;
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+
+  constructor(options: ChallengeStoreOptions) {
+    assertPositiveSafeInteger("ChallengeStore.ttlMs", options.ttlMs, MAX_TTL_MS);
+    assertPositiveSafeInteger("ChallengeStore.maxEntries", options.maxEntries, MAX_ENTRIES);
+    this.now = () => options.now();
+    this.ttlMs = options.ttlMs;
+    this.maxEntries = options.maxEntries;
   }
 
   // Um desafio ativo por uid: emitir de novo apaga o anterior. Devolve false
@@ -36,13 +45,13 @@ export class ChallengeStore {
 
     const previousNonce = this.nonceByUid.get(uid);
     const occupied = this.byNonce.size - (previousNonce === undefined ? 0 : 1);
-    if (occupied >= this.options.maxEntries) return false;
+    if (occupied >= this.maxEntries) return false;
 
     if (previousNonce !== undefined) this.byNonce.delete(previousNonce);
     this.byNonce.set(challenge.nonce, {
       uid,
       challenge,
-      expiresAt: this.options.now() + this.options.ttlMs,
+      expiresAt: this.now() + this.ttlMs,
     });
     this.nonceByUid.set(uid, challenge.nonce);
     return true;
@@ -55,12 +64,12 @@ export class ChallengeStore {
     if (entry === undefined) return undefined;
     this.byNonce.delete(nonce);
     this.nonceByUid.delete(entry.uid);
-    if (this.options.now() > entry.expiresAt) return undefined;
+    if (this.now() > entry.expiresAt) return undefined;
     return { uid: entry.uid, challenge: entry.challenge };
   }
 
   private purgeExpired(): void {
-    const now = this.options.now();
+    const now = this.now();
     for (const [nonce, entry] of this.byNonce) {
       if (now > entry.expiresAt) {
         this.byNonce.delete(nonce);

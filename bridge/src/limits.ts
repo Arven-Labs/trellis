@@ -1,12 +1,17 @@
 // `NaN`, 0, negativo ou Infinity em TTL ou teto desligariam o limite sem erro
 // (`5 >= NaN` e `5 > NaN` são false), e o erro comum de configuração
 // (`Number(process.env.X)` com a variável ausente) produz exatamente `NaN`.
-export function isPositiveSafeInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+// Um valor seguro gigante (30e12 ms, ~950 anos) também desliga o limite na
+// prática (erro de zeros ou de unidade), então há um teto superior.
+export const MAX_TTL_MS = 3_600_000; // 1 hora
+export const MAX_ENTRIES = 100_000;
+
+export function isPositiveSafeInteger(value: unknown, max: number): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= max;
 }
 
-export function assertPositiveSafeInteger(name: string, value: unknown): void {
-  if (!isPositiveSafeInteger(value)) {
-    throw new Error(`${name}: precisa ser um inteiro seguro positivo`);
+export function assertPositiveSafeInteger(name: string, value: unknown, max: number): void {
+  if (!isPositiveSafeInteger(value, max)) {
+    throw new Error(`${name}: precisa ser um inteiro positivo de no máximo ${max}`);
   }
 }
