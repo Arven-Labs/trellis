@@ -8,6 +8,16 @@ function newBoard(maxEntries = 2) {
   return { clock, board };
 }
 
+describe("ApprovalBoard: limpeza (teto)", () => {
+  it("no instante exato do TTL a aprovação ainda ocupa a vaga (a limpeza não a apaga)", () => {
+    const { clock, board } = newBoard(1);
+    board.approve("uid-A", 7n);
+    clock.advance(TTL);
+    expect(board.approve("uid-B", 8n)).toBe(false);
+    expect(board.consume("uid-A")).toBe(7n);
+  });
+});
+
 describe("ApprovalBoard: configuração numérica (fail-closed)", () => {
   const invalidos = [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
 

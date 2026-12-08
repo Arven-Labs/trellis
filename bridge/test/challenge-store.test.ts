@@ -8,6 +8,36 @@ function newStore(maxEntries = 3) {
   return { clock, store };
 }
 
+describe("ChallengeStore: índice por uid e limpeza (teto)", () => {
+  it("um uid que teve o desafio tomado e volta com o teto cheio não passa do teto", () => {
+    const { clock, store } = newStore(1);
+    const c = "66666666-6666-4666-8666-666666666666";
+    expect(store.issue("uid-A", challenge(NONCE_A, clock.now()))).toBe(true);
+    expect(store.take(NONCE_A)?.uid).toBe("uid-A");
+    expect(store.issue("uid-B", challenge(NONCE_B, clock.now()))).toBe(true);
+    expect(store.issue("uid-A", challenge(c, clock.now()))).toBe(false);
+    expect(store.take(c)).toBeUndefined();
+  });
+
+  it("um uid cujo desafio expirou e foi limpo volta com o teto cheio sem passar do teto", () => {
+    const { clock, store } = newStore(1);
+    const c = "66666666-6666-4666-8666-666666666666";
+    expect(store.issue("uid-A", challenge(NONCE_A, clock.now()))).toBe(true);
+    clock.advance(TTL + 1);
+    expect(store.issue("uid-B", challenge(NONCE_B, clock.now()))).toBe(true);
+    expect(store.issue("uid-A", challenge(c, clock.now()))).toBe(false);
+    expect(store.take(c)).toBeUndefined();
+  });
+
+  it("no instante exato do TTL o desafio ainda ocupa a vaga (a limpeza não o apaga)", () => {
+    const { clock, store } = newStore(1);
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    clock.advance(TTL);
+    expect(store.issue("uid-B", challenge(NONCE_B, clock.now()))).toBe(false);
+    expect(store.take(NONCE_A)?.uid).toBe("uid-A");
+  });
+});
+
 describe("ChallengeStore: configuração numérica (fail-closed)", () => {
   const invalidos = [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
 
