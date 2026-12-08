@@ -187,7 +187,7 @@ export function loadConfig(env: Env): BridgeConfig {
     redirectUri: url("TRELLIS_REDIRECT_URI", required(env, "TRELLIS_REDIRECT_URI")),
     jwks: parseJwks(required(env, "TRELLIS_JWKS")),
     cookieKeys: parseCookieKeys(required(env, "TRELLIS_COOKIE_KEYS")),
-    allowlist: Allowlist.parse(allowlistRaw === "" ? [] : allowlistRaw.split(",")),
+    allowlist: Allowlist.parse(allowlistRaw.split(",")),
     emailDomain,
     challengeTtlMs: integer(env, "TRELLIS_CHALLENGE_TTL_MS", MAX_TTL_MS),
     sessionTtlSeconds: integer(env, "TRELLIS_SESSION_TTL_S", MAX_SESSION_TTL_S),
