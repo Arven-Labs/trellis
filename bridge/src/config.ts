@@ -29,7 +29,7 @@ const MAX_SESSION_TTL_S = 3_600;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARS = 8;
 const DECIMAL = /^[1-9][0-9]*$/;
-const INVALID_DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+invalid$/i;
+const INVALID_DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+invalid/i;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
 // As mensagens de erro citam só o NOME da variável, nunca o valor: o segredo do
