@@ -125,6 +125,18 @@ Medido em 2026-12-08 (GitHub e registro npm):
 - **Rastro do relay:** cada tentativa deixa uma sessão on-chain criada pelo celular da vítima, listada e revogável no app (lido: `sessions_screen.dart:121` lista e `:211` revoga). Mas `SessionInfo` (`blockchain_service.dart:12-23`) só tem `hash`, `devicePubKey`, `createdAt` e `isRevoked`, sem site nem origem, e todo login legítimo cria uma sessão igual: o usuário **não distingue** a sessão de um relay. Não detecta o relay por si só.
 - **Não medido:** PKCE com o Forgejo, expiração do `id_token`, `ACCOUNT_LINKING=auto` (só "logou e não criou conta nova"; o dono da sessão não foi lido), a criação de token de API só com a sessão (M7 e R4 não conseguiram o formulário), o 2FA local barrar o login OIDC (R2 não gerou o código TOTP), a causa do HTTP 500 no callback dos cenários M5 e M6 `disabled`, e tudo com o TruthID real e navegador. Os resultados de C5 e C6 da medição vieram do `Location` e da lista de usuários, não do `/user/settings`.
 
+## Fatia 2a (config e provedor `oidc-provider` 9.16.1): medido e limites (2026-12-08)
+
+Entregue no PR #73 (`bridge/src/config.ts`, `bridge/src/provider.ts`). **A ponte ainda não roda**: faltam as rotas de interação, o endpoint do celular e o servidor (fatia 2b).
+
+- **Decisões do dono**: sem SDK nesta fatia (fica para a 3); sessão sempre exige QR (a política `interactions` é da 2b); `redirect_uri` http só em `localhost` e `127.0.0.1`; PKCE não exigido por ora; `TRELLIS_BEHIND_PROXY` obrigatória (sem padrão), e issuer https com `false` não sobe; desligados `devInteractions`, dPoP, PAR, resource indicators e logout do RP, com `scopes: ["openid"]`.
+- **Medido no CI (não era o previsto)**: o `location` do authorize é relativo (`/interaction/<uid>`); `response_type=id_token` volta 303 para a `redirect_uri` com `#error=invalid_request`; sem `offline_access`, `grant_type=refresh_token` dá 400 `unsupported_grant_type`; o cookie `_interaction` só ganha `Secure` com proxy ligado e `X-Forwarded-Proto: https`.
+- **URLs em forma canônica estrita**: o texto cru é conferido por regex e depois contra o `new URL`. **Limite**: a conferência final depende da versão do parser do Node (`/^` é reescrito no Node 26, não no 22 do CI; `engines` diz `>=22`), e o percent-encoding não é normalizado (duas grafias do mesmo caminho valem).
+- **`BridgeConfig` redigido só em `JSON.stringify` e `util.inspect`**: spread, `Object.keys` e `structuredClone` ainda expõem os campos (limite fixado em teste).
+- **`provider.proxy` é booleano**, sem lista de proxies confiáveis: com `true`, quem alcança a ponte direto forja `X-Forwarded-Proto`. A variável é obrigatória por isso.
+- **Não medido**: PKCE, `offline_access`, logout e o fluxo com o Forgejo real (fatia 3); o teto de 78 dígitos do `identityId` (2b). As rotas dev 404 têm teste marcado como temporário até a 2b reescrevê-lo.
+- **Relay de QR**: esta fatia não o reduz (P-08).
+
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.

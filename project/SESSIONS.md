@@ -2,6 +2,18 @@
 
 Mais recente no topo.
 
+### 2026-12-08 — Sessão 5 (fatia 2a da ponte: config e provedor OIDC)
+
+- **Pedido**: "vai pra fatia 2". O plano foi dividido em **2a** (config + `oidc-provider` + claims, PR #73) e **2b** (interação, endpoint do celular, limite de taxa, timeout; fora desta entrega).
+- **Decisões do dono**: sem SDK na 2a; sessão sempre exige QR (implementação na 2b); http só em localhost; PKCE fora por ora; `TRELLIS_BEHIND_PROXY` obrigatória e issuer https exige `true`; desligar dPoP, PAR, resource indicators e logout do RP; forma canônica estrita das URLs; limite da redação do `BridgeConfig` assumido por escrito.
+- **Testes primeiro**: rodadas vermelhas lidas pelo nome no log: 29 de 30 (`71ba285`), 11 de 12 (run `48127636680`), 3 (run `48129744844`), 1 em `5cfe80e` (run `48131709866`, só "URL suja") e 1 em `3e7d4e1` (run `48131774429`). Sem esqueleto que lançasse (daria falso verde em teste de recusa): devolvia valores errados.
+- **Medido no CI, contra o que eu tinha escrito de cabeça**: `location` relativo; `id_token` volta `invalid_request`; sem `offline_access` o `refresh_token` é `unsupported_grant_type`; `/^` é URL aceita no Node 22 (o revisor sondou no Node 26 e errei ao copiar o caso).
+- **Auditoria (`security-auditor`) e 3 leituras do revisor adversarial** do delta, aplicadas com testes antes da correção. A última leitura precedeu as mutações. Sondas dos agentes rodaram em Node 26, o CI roda 22.
+- **Mutações: 20 de 20 caíram, 0 sobreviventes** (PRs #74 a #93, base `8e5b0f5`, fechados, branches apagadas; leitura por `ci-falhas-lote.sh`). Em todas o passo que falhou foi `Vitest`. Previsão por nomes de teste: 18 bateram; **M6** (a `query` fora do `same`) caiu em "URL suja" e não em "http fora de localhost"; **M16** (segredo do cliente = `clientId`) derrubou também "só aceita o fluxo de código", não previsto. 
+- **2ª onda de mutações: 16 de 16 caíram, 0 sobreviventes** (N1 a N16, PRs #94 a #109, base `3013698`, fechados). Antes dela, a pergunta "que outro valor passaria?" achou duas lacunas, reforçadas num commit à parte (`3013698`, verde de primeira, caracterização): `integer()` aceitaria `1e3`, `0x10`, ` 5`, `05` e `+5` sem o `DECIMAL` (eu tinha escrito "equivalente" na 1ª onda; **estava errado**), e o `findAccount` não tinha teste. A N6 e a N16 só caem por esses reforços. Passo que falhou: `Vitest` em todas; a N16 falhou também o `Typecheck` (o teste previsto caiu do mesmo jeito). Previsão por nomes: bateram N1, N4, N6, N7, N10, N12 a N15 e N16; **desvios**: N2, N3 e N11 derrubaram também um teste a mais (a mensagem de erro sem segredo, o `sub` acima de 2^53), N5 derrubou também "lista vazia nega" do `accountClaims`, N8 também o `findAccount`, N9 derrubou 8 testes (o cliente inválido quebra o registro), **N10 (`client_secret_post`) caiu só no teste de configuração: os testes HTTP não provam o método de autenticação** (o provedor ainda aceitou o Basic), então a garantia fica no teste que lê a configuração. Não mutadas nas duas ondas: jwks e `redirect_uris` trocados (derrubam dezenas de testes, sem prova por nome), fiação do `findAccount` com o Koa real (2b).
+- **Não verificado**: login real no Forgejo; o SDK real; o `provider.proxy` sem lista de proxies; percent-encoding com duas grafias; parser de URL em Node ≠ 22; o `same` e a regex sem prova por camada (as duas recusam os mesmos casos).
+- **Fica**: 2b e 3 com plano e aprovação próprios; o PR #73 sai de rascunho só com o CI verde deste commit de registro, e quem mescla é o dono.
+
 ### 2026-12-08 — Sessão 4 (C1 do ADR 0006)
 
 - **Pedido**: decidir o C1 (relay de QR). Sessão individual, só registro.
