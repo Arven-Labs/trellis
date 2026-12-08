@@ -258,6 +258,25 @@ describe("loadConfig: a ponte não sobe", () => {
       "http://0x7f.1",
       "http://127.1",
       "http://2130706433",
+      // O parser reescreve o host (só o `same` do hostname recusa estes, são https):
+      "https://0x7f.1",
+      "https://1.2.3",
+      "https://123",
+      // Porta: `:0` o parser aceita (só o `[1-9]` da regex recusa); 65536 e 99999 só o `new URL` recusa.
+      "https://ponte.example.invalid:0",
+      "https://ponte.example.invalid:65536",
+      "https://ponte.example.invalid:99999",
+      // Host que não é DNS válido (rótulo vazio, hífen na ponta, rótulo de 64, host de 263).
+      "https://a..invalid",
+      "https://a-.invalid",
+      "https://-a.invalid",
+      `https://${"a".repeat(64)}.invalid`,
+      `https://${`${"a".repeat(63)}.`.repeat(4)}invalid`,
+      // Percent-encoding incompleto e caracteres que o parser reescreve no caminho.
+      "https://ponte.example.invalid/%2",
+      "https://ponte.example.invalid/a%",
+      "https://ponte.example.invalid/^",
+      "https://ponte.example.invalid/{x}",
     ];
     const casos: Array<[string, Env]> = [];
     for (const chave of ["TRELLIS_ISSUER", "TRELLIS_ORIGIN", "TRELLIS_REDIRECT_URI"]) {
@@ -273,6 +292,10 @@ describe("loadConfig: a ponte não sobe", () => {
     casos.push(["rpcUrl com barra invertida", { TRELLIS_RPC_URL: "https://rpc.example.invalid/a\\b" }]);
     casos.push(["rpcUrl com query vazia", { TRELLIS_RPC_URL: "https://rpc.example.invalid/?" }]);
     casos.push(["rpcUrl em forma não canônica", { TRELLIS_RPC_URL: "https://Rpc.example.invalid" }]);
+    // A query do rpcUrl passa pela regex, mas o parser a reescreve (`<` vira `%3C`): só o `same` do `search` recusa.
+    casos.push(["rpcUrl com < na query", { TRELLIS_RPC_URL: "https://rpc.example.invalid/?<" }]);
+    casos.push(["rpcUrl com ' na query", { TRELLIS_RPC_URL: "https://rpc.example.invalid/?'" }]);
+    casos.push(["rpcUrl vazio", { TRELLIS_RPC_URL: "" }]);
     expect(naoLancaram(casos)).toEqual([]);
     // Controles: o que é legítimo continua passando.
     const ok = loadConfig(
@@ -282,6 +305,12 @@ describe("loadConfig: a ponte não sobe", () => {
       }),
     );
     expect(ok.rpcUrl).toBe("https://rpc.example.invalid/v1/abc?k=1");
+    // Controles do limite: a porta mais alta e o host de 63 caracteres por rótulo passam.
+    expect(
+      loadConfig(validEnv({ TRELLIS_REDIRECT_URI: "https://forge.example.invalid:65535/cb" })).redirectUri,
+    ).toBe("https://forge.example.invalid:65535/cb");
+    const rotulo63 = `https://${"a".repeat(63)}.invalid`;
+    expect(loadConfig(validEnv({ TRELLIS_REDIRECT_URI: rotulo63 })).redirectUri).toBe(rotulo63);
   });
 
   it("TRELLIS_BEHIND_PROXY é obrigatório e só aceita true ou false, em minúsculas", () => {
@@ -331,6 +360,9 @@ describe("loadConfig: nenhum erro cita valor de segredo", () => {
     ["domínio de e-mail", { TRELLIS_EMAIL_DOMAIN: MARCADOR }],
     ["issuer", { TRELLIS_ISSUER: `https://u:${MARCADOR}@ponte.example.invalid` }],
     ["rpcUrl", { TRELLIS_RPC_URL: `https://u:${MARCADOR}@rpc.example.invalid` }],
+    // Passa pela regex e só o `new URL` recusa: o TypeError dele carrega o texto cru
+    // em `input`, então o `catch` precisa descartá-lo (a chave do provedor vai na query).
+    ["rpcUrl com porta inválida", { TRELLIS_RPC_URL: `https://rpc.example.invalid:99999/?k=${MARCADOR}` }],
   ];
 
   it("a mensagem de cada erro não traz o marcador, o segredo do cliente nem as chaves de cookie", () => {
@@ -341,7 +373,8 @@ describe("loadConfig: nenhum erro cita valor de segredo", () => {
       try {
         loadConfig(validEnv(overrides));
       } catch (erro) {
-        mensagem = String(erro);
+        // `inspect` mostra também as propriedades do erro (o `input` do TypeError do URL).
+        mensagem = `${String(erro)}\n${inspect(erro)}`;
       }
       if (mensagem === undefined) {
         naoLancaram.push(nome); // premissa do caso: o erro existe
