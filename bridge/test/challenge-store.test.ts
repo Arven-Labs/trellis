@@ -28,6 +28,34 @@ describe("ChallengeStore: configuração numérica (fail-closed)", () => {
     }
     expect(aceitos).toEqual([]);
   });
+
+  it("recusa acima do teto superior (3.600.000 ms e 100.000 entradas) e aceita no limite", () => {
+    const clock = new FakeClock();
+    const novo = (ttlMs: number, maxEntries: number) =>
+      new ChallengeStore({ now: () => clock.now(), ttlMs, maxEntries });
+    expect(() => novo(3_600_000, 100_000)).not.toThrow();
+    expect(() => novo(3_600_001, 3)).toThrow();
+    expect(() => novo(30_000, 100_001)).toThrow();
+  });
+
+  it("a validação vale para sempre: mudar as opções depois de construir não desliga o TTL", () => {
+    const clock = new FakeClock();
+    const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 3 };
+    const store = new ChallengeStore(opts);
+    opts.ttlMs = Number.NaN;
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    clock.advance(TTL + 1);
+    expect(store.take(NONCE_A)).toBeUndefined();
+  });
+
+  it("a validação vale para sempre: mudar as opções depois de construir não desliga o teto", () => {
+    const clock = new FakeClock();
+    const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 1 };
+    const store = new ChallengeStore(opts);
+    opts.maxEntries = Number.NaN;
+    expect(store.issue("uid-A", challenge(NONCE_A, clock.now()))).toBe(true);
+    expect(store.issue("uid-B", challenge(NONCE_B, clock.now()))).toBe(false);
+  });
 });
 
 describe("ChallengeStore", () => {

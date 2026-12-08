@@ -101,7 +101,8 @@ describe("handlePhonePost: corpo malformado (antes do verificador)", () => {
     ["deviceAddress não hex", { ...validBody(NONCE_A), deviceAddress: `0x${"zz".repeat(20)}` }],
     ["sessionSignature número", { ...validBody(NONCE_A), sessionSignature: 7 }],
     ["sessionSignature não hex", { ...validBody(NONCE_A), sessionSignature: "0xZZ" }],
-    ["nonce com 65 caracteres", { ...validBody(NONCE_A), nonce: "n".repeat(65) }],
+    ["signature só '0x' (vazia)", { ...validBody(NONCE_A), signature: "0x" }],
+    ["sessionSignature só '0x' (vazia)", { ...validBody(NONCE_A), sessionSignature: "0x" }],
     ["signature com 132 hex (66 bytes)", { ...validBody(NONCE_A), signature: `0x${"cd".repeat(66)}` }],
     ["sessionSignature com 132 hex (66 bytes)", { ...validBody(NONCE_A), sessionSignature: `0x${"cd".repeat(66)}` }],
     ["signature enorme (1 MB de hex)", { ...validBody(NONCE_A), signature: `0x${"cd".repeat(500_000)}` }],
@@ -136,16 +137,34 @@ describe("handlePhonePost: corpo malformado (antes do verificador)", () => {
     expect(w.calls[0]?.response.signature).toBe(SIG);
   });
 
-  it("ttlMs inválido em deps nega sem chamar o verificador (o SDK não receberia TTL)", async () => {
+  it("nonce de 65 caracteres JÁ EMITIDO nega pelo teto, sem chamar o verificador e sem gastar o nonce", async () => {
+    const n64 = "n".repeat(64);
+    const n65 = "n".repeat(65);
+    const w = world();
+    w.store.issue("uid-64", challenge(n64, w.clock.now()));
+    w.store.issue("uid-65", challenge(n65, w.clock.now()));
+    const r = await handlePhonePost(validBody(n65), w.deps);
+    expect(r).toEqual({ ok: false });
+    expect(w.calls).toHaveLength(0);
+    expect(w.store.take(n65)?.uid).toBe("uid-65");
+    // controle: o de 64 emitido vale
+    expect((await handlePhonePost(validBody(n64), w.deps)).ok).toBe(true);
+  });
+
+  it("ttlMs inválido em deps nega sem chamar o verificador e SEM gastar o nonce", async () => {
     const base = await controle();
     expect(base.r.ok).toBe(true);
     const aceitos: string[] = [];
-    for (const ttlMs of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+    for (const ttlMs of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, 3_600_001]) {
       const w = world();
       const r = await handlePhonePost(validBody(NONCE_A), { ...w.deps, ttlMs });
-      if (r.ok || w.calls.length !== 0) aceitos.push(String(ttlMs));
+      if (r.ok || w.calls.length !== 0) aceitos.push(`${String(ttlMs)}: aprovou ou chamou`);
+      if (w.store.take(NONCE_A) === undefined) aceitos.push(`${String(ttlMs)}: gastou o nonce`);
     }
     expect(aceitos).toEqual([]);
+    const limite = world();
+    const ok = await handlePhonePost(validBody(NONCE_A), { ...limite.deps, ttlMs: 3_600_000 });
+    expect(ok.ok).toBe(true);
   });
 
   it("corpo malformado não gasta o nonce: o POST válido seguinte ainda vale", async () => {

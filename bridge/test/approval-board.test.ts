@@ -28,6 +28,34 @@ describe("ApprovalBoard: configuração numérica (fail-closed)", () => {
     }
     expect(aceitos).toEqual([]);
   });
+
+  it("recusa acima do teto superior (3.600.000 ms e 100.000 entradas) e aceita no limite", () => {
+    const clock = new FakeClock();
+    const novo = (ttlMs: number, maxEntries: number) =>
+      new ApprovalBoard({ now: () => clock.now(), ttlMs, maxEntries });
+    expect(() => novo(3_600_000, 100_000)).not.toThrow();
+    expect(() => novo(3_600_001, 3)).toThrow();
+    expect(() => novo(30_000, 100_001)).toThrow();
+  });
+
+  it("a validação vale para sempre: mudar as opções depois de construir não desliga o TTL", () => {
+    const clock = new FakeClock();
+    const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 3 };
+    const board = new ApprovalBoard(opts);
+    opts.ttlMs = Number.NaN;
+    board.approve("uid-A", 7n);
+    clock.advance(TTL + 1);
+    expect(board.consume("uid-A")).toBeUndefined();
+  });
+
+  it("a validação vale para sempre: mudar as opções depois de construir não desliga o teto", () => {
+    const clock = new FakeClock();
+    const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 1 };
+    const board = new ApprovalBoard(opts);
+    opts.maxEntries = Number.NaN;
+    expect(board.approve("uid-A", 7n)).toBe(true);
+    expect(board.approve("uid-B", 8n)).toBe(false);
+  });
 });
 
 describe("ApprovalBoard", () => {
