@@ -32,6 +32,7 @@ export class ChallengeStore {
     assertPositiveSafeInteger("ChallengeStore.maxEntries", options.maxEntries, MAX_ENTRIES);
     this.now = () => options.now();
     this.ttlMs = options.ttlMs;
+    Object.defineProperty(this, "ttlMs", { get: () => options.ttlMs });
     this.maxEntries = options.maxEntries;
   }
 
