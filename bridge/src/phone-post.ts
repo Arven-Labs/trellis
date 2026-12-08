@@ -40,7 +40,6 @@ function parseBody(body: unknown): PhoneResponse | undefined {
   const response: PhoneResponse = { approved, nonce, signature, deviceAddress };
   if (sessionSignature !== undefined) {
     if (typeof sessionSignature !== "string" || !SIGNATURE.test(sessionSignature)) return undefined;
-    response.sessionSignature = sessionSignature;
   }
   return response;
 }
