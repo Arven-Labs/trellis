@@ -45,15 +45,19 @@ interface UrlOptions {
   originOnly?: boolean; // esquema + host (+ porta), sem caminho nem barra final
 }
 
-// Uma grafia só (o `iss` e a redirect_uri casam byte a byte com o que o Forgejo
-// envia, e o valor devolvido é o texto cru): esquema e host em minúsculas ASCII,
-// porta explícita só quando não é a padrão, caminho e query em ASCII imprimível
-// sem `"`, `#` nem `\`. Sem userinfo (`@` não está no host), sem fragmento.
+// Uma grafia só para esquema, host e porta (o `iss` e a redirect_uri casam byte a
+// byte com o que o Forgejo envia, e o valor devolvido é o texto cru): esquema e
+// host em minúsculas ASCII, rótulos DNS de até 63 caracteres sem hífen na ponta,
+// porta explícita só quando não é a padrão. Caminho e query em ASCII imprimível
+// sem `"`, `#` nem `\`; o percent-encoding NÃO é normalizado (`%7c` e `%7C` são
+// duas grafias aceitas). Sem userinfo (`@` não está no host), sem fragmento.
 // O parser WHATWG reescreve ou descarta muita coisa (`https:host`, `https://@host`,
 // U+200B, `127.1`), então ele é só a conferência final, não a validação.
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const MAX_HOST_LENGTH = 253;
 const CANONICAL_URL = new RegExp(
   "^(https?)://" +
-    "([a-z0-9](?:[a-z0-9.-]*[a-z0-9])?)" +
+    `(${LABEL}(?:\\.${LABEL})*)` +
     "(?::([1-9][0-9]{0,4}))?" +
     "((?:/[\\x21\\x24-\\x3e\\x40-\\x5b\\x5d-\\x7e]*)?)" +
     "((?:\\?[\\x21\\x24-\\x5b\\x5d-\\x7e]+)?)$",
@@ -67,11 +71,13 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   const match = CANONICAL_URL.exec(value);
   if (match === null || BAD_PERCENT.test(value)) throw new Error(`${name}: ${URL_FORM}`);
   const [, scheme, host, port, path = "", query = ""] = match;
+  if ((host ?? "").length > MAX_HOST_LENGTH) throw new Error(`${name}: ${URL_FORM}`);
   if (scheme === "http" && !LOCAL_HOSTS.has(host ?? "")) {
     throw new Error(`${name}: precisa ser https (http só em localhost e 127.0.0.1)`);
   }
   if (query !== "" && options.allowQuery !== true) throw new Error(`${name}: não pode ter query`);
-  if (options.originOnly === true && (path !== "" || query !== "")) {
+  // (A query já foi recusada acima: o `originOnly` nunca vem com `allowQuery`.)
+  if (options.originOnly === true && path !== "") {
     throw new Error(`${name}: precisa ser só esquema, host e porta (sem caminho)`);
   }
   let parsed: URL;
