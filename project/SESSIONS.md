@@ -13,7 +13,8 @@ Mais recente no topo.
 - **Medição no CI (P-06)**: PR de medição #11 ("NÃO MESCLAR"), autorizado pelo dono nesta sessão (mudança de CI, §4). Gitea 28.4.0, Forgejo 17.0.2 e 15.0.12 contra um provedor OIDC de teste. Resultados em `pesquisa/ponte-oidc.md`; workflow em `pesquisa/medicao/`. Comportamento igual nos três: sem e-mail no token o auto-registro recusa; com e-mail sintético e `nickname` o login funciona, o `sub` repetido reaproveita a conta e um `nickname` já usado por outro `sub` não cria conta.
 - **Erro meu, corrigido**: a R1 usou `USERNAME=preferred_username`, valor inválido (copiado do roteiro da Sessão 2 sem conferir), e não separava falta de e-mail de falta de nome. Foi descartada e refeita (R2 e R3). O roteiro da Sessão 2 (`medicao-gitea.yml`) tem o mesmo valor inválido na linha do `USERNAME`; o efeito sobre o que ele mediu de OIDC não foi reavaliado.
 - **Commit assinado sem autorização**: o primeiro commit da branch de medição saiu com `-s` (DCO), que o repo não exige. Sem efeito prático.
-- **Fica**: P-01 sem desempate pelo OIDC (precisa de outro critério); P-06 (Passo 0 de dependências, ADR 0005, `security-auditor`); P-03.
+- **P-01 resolvida**: o OIDC não desempatou; pela governança sem fins lucrativos, federação experimental e LTS, o dono escolheu **Forgejo 15 LTS** (ADR 0005). Critério e limites no ADR (comparação assimétrica, ritmo de releases do Forgejo não medido: P-07).
+- **Fica**: P-06 (Passo 0 de dependências, ADR 0006 da ponte, `security-auditor`); P-03; P-07.
 
 ### 2026-12-07 — Sessão 2 (Etapa 1 do SPEC: comparar as bases, equipe de 3 workers)
 
