@@ -19,6 +19,11 @@ function naoLancaram(casos: Array<[string, Env]>): string[] {
   return falhas;
 }
 
+const LOCAL: Env = {
+  TRELLIS_ISSUER: "http://127.0.0.1:3000",
+  TRELLIS_ORIGIN: "http://127.0.0.1:3000",
+};
+
 const SO_PUBLICA = (() => {
   const { d: _d, p: _p, q: _q, dp: _dp, dq: _dq, qi: _qi, ...publica } = JWKS.keys[0] as Record<
     string,
@@ -42,6 +47,7 @@ describe("loadConfig: entrada válida", () => {
     expect(config.challengeTtlMs).toBe(30_000);
     expect(config.sessionTtlSeconds).toBe(300);
     expect(config.interactionTtlSeconds).toBe(600);
+    expect(config.behindProxy).toBe(true);
     expect(config.allowlist.has(8010n)).toBe(true);
     expect(config.allowlist.has(9007199254740993n)).toBe(true);
     expect(config.allowlist.has(8011n)).toBe(false);
@@ -105,6 +111,9 @@ describe("loadConfig: a ponte não sobe", () => {
         ["cookie de um caractere só", { TRELLIS_COOKIE_KEYS: "x".repeat(32) }],
         ["cookie com 2 símbolos", { TRELLIS_COOKIE_KEYS: "ab".repeat(16) }],
         ["cookie 64 vezes o mesmo", { TRELLIS_COOKIE_KEYS: "a".repeat(64) }],
+        // 35 caracteres e 7 símbolos distintos: só o limite de símbolos recusa.
+        ["cookie com 7 símbolos", { TRELLIS_COOKIE_KEYS: "abcdefg".repeat(5) }],
+        ["segredo com 7 símbolos", { TRELLIS_CLIENT_SECRET: "abcdefg".repeat(5) }],
         ["uma boa e uma repetitiva", { TRELLIS_COOKIE_KEYS: `${COOKIE_KEY},${"z".repeat(40)}` }],
         ["segredo de 1 caractere", { TRELLIS_CLIENT_SECRET: "a" }],
         ["segredo de 31 caracteres", { TRELLIS_CLIENT_SECRET: "abcdefghijklmnopqrstuvwxyz01234" }],
@@ -229,6 +238,26 @@ describe("loadConfig: a ponte não sobe", () => {
       "https://ponte.example.invalid\n",
       "http://local\thost",
       "http://localhost\\@evil.invalid",
+      // Forma que o `new URL` reescreve ou descarta, mas o texto cru guardaria:
+      "https:ponte.example.invalid",
+      "https:/ponte.example.invalid",
+      "https://@ponte.example.invalid",
+      "https://:@ponte.example.invalid",
+      "https://ponte.example.invalid:/",
+      "https://ponte.example.invalid​",
+      "https://ponte.example.invalid/%zz",
+      "https://ponte.example.invalid/#",
+      "https://ponte.example.invalid/?",
+      "https://ponte.example.invalid/a/../b",
+      // Não canônicas: um valor, uma grafia (o `iss` e a redirect_uri casam byte a byte).
+      "https://ponte.example.invalid:443",
+      "HTTPS://ponte.example.invalid",
+      "https://Ponte.example.invalid",
+      "https://münchen.example.invalid",
+      "http://LOCALHOST:3000",
+      "http://0x7f.1",
+      "http://127.1",
+      "http://2130706433",
     ];
     const casos: Array<[string, Env]> = [];
     for (const chave of ["TRELLIS_ISSUER", "TRELLIS_ORIGIN", "TRELLIS_REDIRECT_URI"]) {
@@ -240,6 +269,10 @@ describe("loadConfig: a ponte não sobe", () => {
     // O rpcUrl pode ter query (algumas chaves de provedor vão nela), mas não userinfo nem fragmento.
     casos.push(["rpcUrl com userinfo", { TRELLIS_RPC_URL: "https://u:p@rpc.example.invalid" }]);
     casos.push(["rpcUrl com fragmento", { TRELLIS_RPC_URL: "https://rpc.example.invalid/#x" }]);
+    casos.push(["rpcUrl com espaço", { TRELLIS_RPC_URL: "https://rpc.example.invalid/a b" }]);
+    casos.push(["rpcUrl com barra invertida", { TRELLIS_RPC_URL: "https://rpc.example.invalid/a\\b" }]);
+    casos.push(["rpcUrl com query vazia", { TRELLIS_RPC_URL: "https://rpc.example.invalid/?" }]);
+    casos.push(["rpcUrl em forma não canônica", { TRELLIS_RPC_URL: "https://Rpc.example.invalid" }]);
     expect(naoLancaram(casos)).toEqual([]);
     // Controles: o que é legítimo continua passando.
     const ok = loadConfig(
@@ -263,7 +296,19 @@ describe("loadConfig: a ponte não sobe", () => {
       ]),
     ).toEqual([]);
     expect(loadConfig(validEnv({ TRELLIS_BEHIND_PROXY: "true" })).behindProxy).toBe(true);
-    expect(loadConfig(validEnv({ TRELLIS_BEHIND_PROXY: "false" })).behindProxy).toBe(false);
+    expect(loadConfig(validEnv({ ...LOCAL, TRELLIS_BEHIND_PROXY: "false" })).behindProxy).toBe(false);
+  });
+
+  // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem
+  // `TRELLIS_BEHIND_PROXY=true` os cookies sairiam sem `Secure`.
+  it("https sem proxy: issuer https com TRELLIS_BEHIND_PROXY=false não sobe", () => {
+    expect(
+      naoLancaram([["issuer https e proxy false", { TRELLIS_BEHIND_PROXY: "false" }]]),
+    ).toEqual([]);
+    // Controles: https com proxy, e http local com ou sem proxy, sobem.
+    expect(loadConfig(validEnv({ TRELLIS_BEHIND_PROXY: "true" })).issuer).toMatch(/^https:/);
+    expect(loadConfig(validEnv({ ...LOCAL, TRELLIS_BEHIND_PROXY: "false" })).issuer).toMatch(/^http:/);
+    expect(loadConfig(validEnv({ ...LOCAL, TRELLIS_BEHIND_PROXY: "true" })).issuer).toMatch(/^http:/);
   });
 });
 
@@ -315,12 +360,28 @@ describe("BridgeConfig: o objeto não vaza segredo em log", () => {
     const config = loadConfig(validEnv());
     const privado = String((JWKS.keys[0] as Record<string, unknown>)["d"]);
     expect(privado.length).toBeGreaterThan(100); // premissa: existe uma chave privada
-    const textos = [JSON.stringify(config), inspect(config, { depth: 10 }), `${inspect(config)}`];
+    const textos = [
+      JSON.stringify(config),
+      JSON.stringify({ cfg: config }),
+      inspect(config, { depth: 10 }),
+      inspect(config, { showHidden: true }),
+    ];
     const vazaram = textos.filter((texto) =>
       [CLIENT_SECRET, COOKIE_KEY, privado].some((segredo) => texto.includes(segredo)),
     );
     expect(vazaram).toEqual([]);
     // Os campos continuam legíveis por código.
     expect(config.clientSecret).toBe(CLIENT_SECRET);
+  });
+
+  // LIMITE CONHECIDO (decidido pelo dono em 2026-12-08, escrito aqui para não parecer
+  // garantia): a redação cobre só `JSON.stringify` e `util.inspect`. Spread,
+  // `Object.keys` e `structuredClone` copiam os campos, e um logger estruturado
+  // que faça isso imprimiria o segredo. A regra é logar só contagens (ADR 0006).
+  it("limite conhecido: spread e structuredClone ainda expõem os campos", () => {
+    const config = loadConfig(validEnv());
+    expect({ ...config }.clientSecret).toBe(CLIENT_SECRET);
+    expect(structuredClone({ ...config }).clientSecret).toBe(CLIENT_SECRET);
+    expect(Object.keys(config)).toContain("clientSecret");
   });
 });

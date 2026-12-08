@@ -132,10 +132,12 @@ describe("provedor OIDC em servidor real", () => {
       redirect: "manual",
     });
     const location = implicito.headers.get("location") ?? "";
-    expect({ interacao: location.includes("/interaction/"), temToken: /[#?&]id_token=/.test(location) }).toEqual({
-      interacao: false,
-      temToken: false,
-    });
+    // Recusa de fato (e não um 400 qualquer): erro devolvido à redirect_uri registrada.
+    expect({
+      interacao: location.includes("/interaction/"),
+      temToken: /[#?&]id_token=/.test(location),
+      erro: /[#?&]error=unsupported_response_type/.test(location),
+    }).toEqual({ interacao: false, temToken: false, erro: true });
     const basic = Buffer.from(`forgejo:${CLIENT_SECRET}`).toString("base64");
     const r = await fetch(`${base}/token`, {
       method: "POST",
