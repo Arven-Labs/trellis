@@ -86,8 +86,8 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   let parsed: URL;
   try {
     parsed = new URL(value);
-  } catch {
-    throw new Error(`${name}: ${URL_FORM}`);
+  } catch (erro) {
+    throw erro;
   }
   // Se o parser muda o host (`0x7f.1`), a porta (a padrão some) ou o caminho
   // (`/a/../b`), a grafia não era canônica.
