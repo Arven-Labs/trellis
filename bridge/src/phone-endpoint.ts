@@ -71,7 +71,6 @@ function readBody(req: IncomingMessage, max: number, timeoutMs: number): Promise
 export function createPhoneHandler(
   options: PhoneHandlerOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  assertPositiveSafeInteger("PhoneHandler.maxBodyBytes", options.maxBodyBytes, MAX_BODY_BYTES_LIMIT);
   assertPositiveSafeInteger("PhoneHandler.readTimeoutMs", options.readTimeoutMs, MAX_TTL_MS);
   const { phone, limiter } = options;
   const maxBodyBytes = options.maxBodyBytes;
