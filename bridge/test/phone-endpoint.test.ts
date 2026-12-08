@@ -170,13 +170,15 @@ describe("handlePhoneRequest: recusas com resposta uniforme", () => {
 
 describe("handlePhoneRequest: limite de taxa (global, janela fixa)", () => {
   it("além do limite: 429 {ok:false} sem tocar no verificador nem gastar o nonce; a janela nova libera", async () => {
-    const { w, url } = await subir({ rate: { max: 3, windowMs: 60_000 } });
+    // Janela de 20 s, menor que o TTL do desafio (30 s): o relógio é um só, e
+    // avançar além do TTL expiraria o nonce e esconderia o que o teste prova.
+    const { w, url } = await subir({ rate: { max: 3, windowMs: 20_000 } });
     // 3 requisições inválidas gastam a cota (o limite conta toda requisição).
     for (let i = 0; i < 3; i++) expect((await post(url, { approved: false })).status).toBe(400);
     const limitada = await post(url, validBody(NONCE_A));
     expect({ status: limitada.status, corpo: limitada.corpo }).toEqual({ status: 429, corpo: '{"ok":false}' });
     expect(w.calls).toHaveLength(0);
-    w.clock.advance(60_000);
+    w.clock.advance(20_000);
     const liberada = await post(url, validBody(NONCE_A)); // o nonce não foi gasto pelo 429
     expect(liberada.status).toBe(200);
     expect(w.board.consume("uid-A")).toBe(7n);
