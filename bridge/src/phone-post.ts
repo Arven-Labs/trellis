@@ -75,7 +75,6 @@ export async function handlePhonePost(
   try {
     // Sem TTL válido o SDK não aplicaria a janela de 30 s (`> NaN` é sempre false).
     if (!isPositiveSafeInteger(deps.ttlMs, MAX_TTL_MS)) return DENY;
-    if (!isPositiveSafeInteger(deps.verifyTimeoutMs, MAX_TTL_MS)) return DENY;
     const response = parseBody(body);
     if (response === undefined) return DENY;
 
