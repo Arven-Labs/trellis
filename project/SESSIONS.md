@@ -7,7 +7,9 @@ Mais recente no topo.
 - **Pedido**: abrir o projeto e definir o objetivo (P-02). Sessão individual, só registro, sem código.
 - **Decisão do dono**: site com identidade soberana; compatibilidade com Git obrigatória. Registrada no ADR 0003. O Radicle sai da v1.
 - **Correção da Sessão 2**: o "Fica" dela está defasado. Os PRs de medição #2, #3 e #4 foram fechados sem mesclar, e o #8 (workflows de medição guardados) foi mesclado em 2026-12-07 (lido por `gh pr view`).
-- **Fica**: P-01 reduzida a Gitea ou Forgejo, dependendo da licença do Forgejo (integração ou fork?) e da medição do OIDC com o TruthID real. Depois, P-03.
+- **Decisões do dono (continuação)**: integração, sem fork; login web com TruthID é requisito da v1. ADR 0004.
+- **Descoberta**: o TruthID não expõe OIDC (challenge-response, "não OAuth2 padrão", segundo `truthid/project/ROADMAP.md` Sessão 199 e `AUTH_FLOW.md`; `sdk/` e `integration/` não lidos). A medição "OIDC com o TruthID real" planejada na Sessão 2 não tem contra o que rodar; a v1 precisa de uma ponte OIDC (P-06).
+- **Fica**: P-01 (desempate Gitea/Forgejo por suporte a provedor OIDC externo, não medido), P-06 (ponte; toca §4) e P-03.
 
 ### 2026-12-07 — Sessão 2 (Etapa 1 do SPEC: comparar as bases, equipe de 3 workers)
 
