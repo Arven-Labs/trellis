@@ -60,6 +60,25 @@ describe("buildProviderConfiguration", () => {
   it("guarda o segredo do cliente que veio da configuração", () => {
     expect(configuration.clients?.[0]?.client_secret).toBe(config.clientSecret);
   });
+
+  it("findAccount devolve os claims de quem está na lista e nega o resto (a lista vale também aqui)", async () => {
+    const find = configuration.findAccount;
+    expect(find).toBeDefined();
+    const permitido = await find?.({} as never, "8010");
+    // Premissa: o caso permitido existe, senão a recusa abaixo passaria sozinha.
+    expect(permitido?.accountId).toBe("8010");
+    expect(await permitido?.claims("id_token", "openid email profile", {}, [])).toEqual({
+      sub: "8010",
+      nickname: "tid-8010",
+      email: "tid-8010@truthid.invalid",
+      email_verified: true,
+    });
+    const aceitos: string[] = [];
+    for (const id of ["8011", "08010", "", "abc"]) {
+      if ((await find?.({} as never, id)) !== undefined) aceitos.push(id);
+    }
+    expect(aceitos).toEqual([]);
+  });
 });
 
 describe("accountClaims", () => {

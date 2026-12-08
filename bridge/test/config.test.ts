@@ -193,7 +193,22 @@ describe("loadConfig: a ponte não sobe", () => {
     const casos: Array<[string, Env]> = [];
     for (const [chave, teto] of chaves) {
       casos.push([`${chave} ausente`, { [chave]: undefined }]);
-      for (const ruim of ["NaN", "0", "-1", "1.5", "abc", "", `${Number(teto) + 1}`, "Infinity"]) {
+      // "1e3", "0x10", " 5", "05" e "+5" viram inteiros seguros em `Number()`: só o formato decimal os recusa.
+      for (const ruim of [
+        "NaN",
+        "0",
+        "-1",
+        "1.5",
+        "abc",
+        "",
+        `${Number(teto) + 1}`,
+        "Infinity",
+        "1e3",
+        "0x10",
+        " 5",
+        "05",
+        "+5",
+      ]) {
         casos.push([`${chave}=${ruim}`, { [chave]: ruim }]);
       }
     }
