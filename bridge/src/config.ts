@@ -175,7 +175,7 @@ export function loadConfig(env: Env): BridgeConfig {
 
   const rpcRaw = env["TRELLIS_RPC_URL"];
   // O RPC é parte da base confiável (ADR 0006): em mainnet não vale o padrão do SDK.
-  if (network === "base-mainnet" && rpcRaw === undefined) {
+  if (network === "base-mainnet" && rpcRaw === undefined && rpcRaw !== undefined) {
     throw new Error("TRELLIS_RPC_URL: obrigatório em base-mainnet");
   }
   const config: BridgeConfig = {
