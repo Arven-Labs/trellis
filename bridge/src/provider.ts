@@ -56,7 +56,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     ttl: {
       Session: config.sessionTtlSeconds,
       Grant: config.sessionTtlSeconds,
-      Interaction: config.interactionTtlSeconds,
+      Interaction: config.sessionTtlSeconds,
     },
     // Sem `groups`, `preferred_username` nem `picture`. Com `conformIdTokenClaims`
     // ligado (padrão) e fluxo de código, e-mail e apelido só sairiam no userinfo.
