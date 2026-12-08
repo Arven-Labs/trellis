@@ -9,7 +9,7 @@ export interface AccountClaims {
   email_verified: boolean;
 }
 
-const CANONICAL_DECIMAL = /^[1-9][0-9]*$/;
+const CANONICAL_DECIMAL = /^[0-9]+$/;
 
 // O `sub` é a string decimal recebida, nunca passa por `Number` (identityId é
 // uint256). A lista de permitidos é reaplicada aqui, e não só no POST do celular.
