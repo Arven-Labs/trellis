@@ -9,13 +9,57 @@ export interface AccountClaims {
   email_verified: boolean;
 }
 
-// ESQUELETO (etapa 1 da fatia 2a): devolve valores errados de propósito.
-export function accountClaims(_config: BridgeConfig, _accountId: string): AccountClaims | undefined {
-  return undefined;
+const CANONICAL_DECIMAL = /^[1-9][0-9]*$/;
+
+// O `sub` é a string decimal recebida, nunca passa por `Number` (identityId é
+// uint256). A lista de permitidos é reaplicada aqui, e não só no POST do celular.
+// E-mail sintético sob `.invalid` (RFC 2606): não existe caixa de correio.
+export function accountClaims(config: BridgeConfig, accountId: string): AccountClaims | undefined {
+  if (!CANONICAL_DECIMAL.test(accountId)) return undefined;
+  if (!config.allowlist.has(BigInt(accountId))) return undefined;
+  return {
+    sub: accountId,
+    nickname: `tid-${accountId}`,
+    email: `tid-${accountId}@${config.emailDomain}`,
+    email_verified: true,
+  };
 }
 
-export function buildProviderConfiguration(_config: BridgeConfig): Configuration {
-  return {};
+export function buildProviderConfiguration(config: BridgeConfig): Configuration {
+  return {
+    clients: [
+      {
+        client_id: config.clientId,
+        client_secret: config.clientSecret,
+        redirect_uris: [config.redirectUri],
+        grant_types: ["authorization_code"],
+        response_types: ["code"],
+      },
+    ],
+    jwks: config.jwks,
+    cookies: { keys: config.cookieKeys },
+    // `devInteractions` vem LIGADO no padrão e aceita qualquer usuário e senha.
+    features: { devInteractions: { enabled: false } },
+    // Os padrões de Session e Grant são 14 dias e o de Interaction, 1 hora.
+    ttl: {
+      Session: config.sessionTtlSeconds,
+      Grant: config.sessionTtlSeconds,
+      Interaction: config.interactionTtlSeconds,
+    },
+    // Sem `groups`, `preferred_username` nem `picture`. Com `conformIdTokenClaims`
+    // ligado (padrão) e fluxo de código, e-mail e apelido só sairiam no userinfo.
+    claims: {
+      openid: ["sub"],
+      email: ["email", "email_verified"],
+      profile: ["nickname"],
+    },
+    conformIdTokenClaims: false,
+    findAccount: async (_ctx, id) => {
+      const claims = accountClaims(config, id);
+      if (claims === undefined) return undefined;
+      return { accountId: id, claims: async () => ({ ...claims }) };
+    },
+  };
 }
 
 export function createProvider(config: BridgeConfig): Provider {
