@@ -54,6 +54,21 @@ describe("Allowlist", () => {
     expect(aceitas).toEqual([]);
   });
 
+  it("recusa o que não é array (uma string seria lida caractere a caractere)", () => {
+    expect(() => Allowlist.parse(["123"])).not.toThrow();
+    const naoArrays: unknown[] = ["123", "7", 7, null, undefined, { length: 1, 0: "7" }, new Set(["7"])];
+    const aceitos: string[] = [];
+    for (const entrada of naoArrays) {
+      try {
+        Allowlist.parse(entrada as readonly string[]);
+        aceitos.push(String(JSON.stringify(entrada) ?? entrada));
+      } catch {
+        // esperado
+      }
+    }
+    expect(aceitos).toEqual([]);
+  });
+
   it("uma entrada ruim derruba a carga inteira, sem lista parcial", () => {
     expect(() => Allowlist.parse(["7", "12"])).not.toThrow();
     expect(() => Allowlist.parse(["7", "007", "12"])).toThrow();

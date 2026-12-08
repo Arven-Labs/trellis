@@ -101,6 +101,10 @@ describe("handlePhonePost: corpo malformado (antes do verificador)", () => {
     ["deviceAddress não hex", { ...validBody(NONCE_A), deviceAddress: `0x${"zz".repeat(20)}` }],
     ["sessionSignature número", { ...validBody(NONCE_A), sessionSignature: 7 }],
     ["sessionSignature não hex", { ...validBody(NONCE_A), sessionSignature: "0xZZ" }],
+    ["nonce com 65 caracteres", { ...validBody(NONCE_A), nonce: "n".repeat(65) }],
+    ["signature com 132 hex (66 bytes)", { ...validBody(NONCE_A), signature: `0x${"cd".repeat(66)}` }],
+    ["sessionSignature com 132 hex (66 bytes)", { ...validBody(NONCE_A), sessionSignature: `0x${"cd".repeat(66)}` }],
+    ["signature enorme (1 MB de hex)", { ...validBody(NONCE_A), signature: `0x${"cd".repeat(500_000)}` }],
   ];
 
   it("nega, sem exceção e sem chamar o verificador", async () => {
@@ -121,6 +125,27 @@ describe("handlePhonePost: corpo malformado (antes do verificador)", () => {
       }
     }
     expect(errados).toEqual([]);
+  });
+
+  it("aceita os tamanhos-limite: nonce de 64 caracteres e assinatura de 65 bytes", async () => {
+    const nonce64 = "n".repeat(64);
+    const w = world();
+    w.store.issue("uid-L", challenge(nonce64, w.clock.now()));
+    const r = await handlePhonePost(validBody(nonce64), w.deps);
+    expect(r.ok).toBe(true);
+    expect(w.calls[0]?.response.signature).toBe(SIG);
+  });
+
+  it("ttlMs inválido em deps nega sem chamar o verificador (o SDK não receberia TTL)", async () => {
+    const base = await controle();
+    expect(base.r.ok).toBe(true);
+    const aceitos: string[] = [];
+    for (const ttlMs of [Number.NaN, 0, -1, Number.POSITIVE_INFINITY]) {
+      const w = world();
+      const r = await handlePhonePost(validBody(NONCE_A), { ...w.deps, ttlMs });
+      if (r.ok || w.calls.length !== 0) aceitos.push(String(ttlMs));
+    }
+    expect(aceitos).toEqual([]);
   });
 
   it("corpo malformado não gasta o nonce: o POST válido seguinte ainda vale", async () => {
@@ -220,6 +245,28 @@ describe("handlePhonePost: verificador (falha fechada)", () => {
     const r = await handlePhonePost(validBody(NONCE_A), w.deps);
     expect(r).toEqual({ ok: false });
     expect(w.board.consume("uid-A")).toBeUndefined();
+  });
+
+  // Caracterização (verde de primeira): `valid` truthy que não é `true` e identityId
+  // que não é bigint. O guard `typeof ... "bigint"` é redundante com a allowlist.
+  it("valid truthy que não é true, ou identityId number, negam", async () => {
+    const base = await controle();
+    expect(base.r.ok).toBe(true);
+    const falsos: Array<[string, () => Promise<unknown>]> = [
+      ["valid 'yes'", async () => ({ valid: "yes", identityId: 7n })],
+      ["valid 1", async () => ({ valid: 1, identityId: 7n })],
+      ["identityId number 7", async () => ({ valid: true, identityId: 7 })],
+      ["identityId string '7'", async () => ({ valid: true, identityId: "7" })],
+      ["resultado undefined", async () => undefined],
+      ["resultado null", async () => null],
+    ];
+    const aceitos: string[] = [];
+    for (const [rotulo, impl] of falsos) {
+      const w = world({ verify: impl as never });
+      const r = await handlePhonePost(validBody(NONCE_A), w.deps);
+      if (r.ok) aceitos.push(rotulo);
+    }
+    expect(aceitos).toEqual([]);
   });
 
   it("valid:true sem identityId nega", async () => {

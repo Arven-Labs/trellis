@@ -8,6 +8,28 @@ function newBoard(maxEntries = 2) {
   return { clock, board };
 }
 
+describe("ApprovalBoard: configuração numérica (fail-closed)", () => {
+  const invalidos = [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
+
+  it("recusa na construção ttlMs ou maxEntries que não seja inteiro seguro positivo", () => {
+    const clock = new FakeClock();
+    expect(() => new ApprovalBoard({ now: () => clock.now(), ttlMs: TTL, maxEntries: 1 })).not.toThrow();
+    const aceitos: string[] = [];
+    for (const v of invalidos) {
+      for (const campo of ["ttlMs", "maxEntries"] as const) {
+        const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 3, [campo]: v };
+        try {
+          new ApprovalBoard(opts);
+          aceitos.push(`${campo}=${String(v)}`);
+        } catch {
+          // esperado
+        }
+      }
+    }
+    expect(aceitos).toEqual([]);
+  });
+});
+
 describe("ApprovalBoard", () => {
   it("devolve a identidade aprovada para a interação", () => {
     const { board } = newBoard();

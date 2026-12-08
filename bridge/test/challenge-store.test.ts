@@ -8,6 +8,28 @@ function newStore(maxEntries = 3) {
   return { clock, store };
 }
 
+describe("ChallengeStore: configuração numérica (fail-closed)", () => {
+  const invalidos = [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1];
+
+  it("recusa na construção ttlMs ou maxEntries que não seja inteiro seguro positivo", () => {
+    const clock = new FakeClock();
+    expect(() => new ChallengeStore({ now: () => clock.now(), ttlMs: TTL, maxEntries: 1 })).not.toThrow();
+    const aceitos: string[] = [];
+    for (const v of invalidos) {
+      for (const campo of ["ttlMs", "maxEntries"] as const) {
+        const opts = { now: () => clock.now(), ttlMs: TTL, maxEntries: 3, [campo]: v };
+        try {
+          new ChallengeStore(opts);
+          aceitos.push(`${campo}=${String(v)}`);
+        } catch {
+          // esperado
+        }
+      }
+    }
+    expect(aceitos).toEqual([]);
+  });
+});
+
 describe("ChallengeStore", () => {
   it("devolve o desafio emitido, com o uid da interação", () => {
     const { clock, store } = newStore();
