@@ -51,7 +51,6 @@ export async function handlePhonePost(
 ): Promise<PhonePostResult> {
   try {
     // Sem TTL válido o SDK não aplicaria a janela de 30 s (`> NaN` é sempre false).
-    if (!isPositiveSafeInteger(deps.ttlMs, MAX_TTL_MS)) return DENY;
     const response = parseBody(body);
     if (response === undefined) return DENY;
 
@@ -59,6 +58,7 @@ export async function handlePhonePost(
     // POSTs simultâneos do mesmo nonce não passam os dois pelo verificador.
     const taken = deps.store.take(response.nonce);
     if (taken === undefined) return DENY;
+    if (!isPositiveSafeInteger(deps.ttlMs, MAX_TTL_MS)) return DENY;
 
     const result = await deps.verifier.verify({
       challenge: taken.challenge,
