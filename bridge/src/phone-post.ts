@@ -34,7 +34,7 @@ function parseBody(body: unknown): PhoneResponse | undefined {
   const raw = body as Record<string, unknown>;
   const { approved, nonce, signature, deviceAddress, sessionSignature } = raw;
   if (approved !== true) return undefined;
-  if (typeof nonce !== "string" || nonce === "" || nonce.length > MAX_NONCE_LENGTH) return undefined;
+  if (typeof nonce !== "string" || nonce === "" || nonce.length >= MAX_NONCE_LENGTH) return undefined;
   if (typeof signature !== "string" || !SIGNATURE.test(signature)) return undefined;
   if (typeof deviceAddress !== "string" || !ADDRESS.test(deviceAddress)) return undefined;
   const response: PhoneResponse = { approved, nonce, signature, deviceAddress };
