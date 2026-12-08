@@ -30,6 +30,7 @@ export function validEnv(overrides: Env = {}): Env {
     TRELLIS_CHALLENGE_TTL_MS: "30000",
     TRELLIS_SESSION_TTL_S: "300",
     TRELLIS_INTERACTION_TTL_S: "600",
+    TRELLIS_BEHIND_PROXY: "false",
     ...overrides,
   };
 }

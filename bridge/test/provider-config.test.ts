@@ -45,6 +45,18 @@ describe("buildProviderConfiguration", () => {
     expect(todos).not.toContain("picture");
   });
 
+  it("desliga o que o Forgejo não usa (dPoP, PAR, resource indicators, logout do RP) e só oferece o escopo openid", () => {
+    const ligados = (
+      ["dPoP", "pushedAuthorizationRequests", "resourceIndicators", "rpInitiatedLogout"] as const
+    ).filter((nome) => configuration.features?.[nome]?.enabled !== false);
+    expect(ligados).toEqual([]);
+    expect(configuration.scopes).toEqual(["openid"]);
+  });
+
+  it("declara o método de autenticação do cliente em vez de herdar o padrão", () => {
+    expect(configuration.clients?.[0]?.token_endpoint_auth_method).toBe("client_secret_basic");
+  });
+
   it("guarda o segredo do cliente que veio da configuração", () => {
     expect(configuration.clients?.[0]?.client_secret).toBe(config.clientSecret);
   });

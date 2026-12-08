@@ -18,6 +18,7 @@ export interface BridgeConfig {
   challengeTtlMs: number;
   sessionTtlSeconds: number;
   interactionTtlSeconds: number;
+  behindProxy: boolean;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -118,6 +119,7 @@ export function loadConfig(env: Env): BridgeConfig {
     challengeTtlMs: integer(env, "TRELLIS_CHALLENGE_TTL_MS", MAX_TTL_MS),
     sessionTtlSeconds: integer(env, "TRELLIS_SESSION_TTL_S", MAX_SESSION_TTL_S),
     interactionTtlSeconds: integer(env, "TRELLIS_INTERACTION_TTL_S", MAX_SESSION_TTL_S),
+    behindProxy: false, // provisório (esqueleto do delta da auditoria)
   };
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw);
   return config;

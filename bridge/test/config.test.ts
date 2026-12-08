@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
 import type { Env } from "../src/config.js";
@@ -91,11 +92,31 @@ describe("loadConfig: a ponte não sobe", () => {
     ).toEqual([]);
   });
 
-  it("aceita cookie de exatamente 32 caracteres e várias chaves (rotação)", () => {
+  it("aceita cookie de exatamente 32 caracteres variados e várias chaves (rotação)", () => {
+    const trinta2 = "abcdefghijklmnopqrstuvwxyz012345";
+    expect(trinta2).toHaveLength(32);
+    const config = loadConfig(validEnv({ TRELLIS_COOKIE_KEYS: `${trinta2},${COOKIE_KEY}` }));
+    expect(config.cookieKeys).toEqual([trinta2, COOKIE_KEY]);
+  });
+
+  it("sem força mínima: chave de cookie ou segredo do cliente repetitivos", () => {
+    expect(
+      naoLancaram([
+        ["cookie de um caractere só", { TRELLIS_COOKIE_KEYS: "x".repeat(32) }],
+        ["cookie com 2 símbolos", { TRELLIS_COOKIE_KEYS: "ab".repeat(16) }],
+        ["cookie 64 vezes o mesmo", { TRELLIS_COOKIE_KEYS: "a".repeat(64) }],
+        ["uma boa e uma repetitiva", { TRELLIS_COOKIE_KEYS: `${COOKIE_KEY},${"z".repeat(40)}` }],
+        ["segredo de 1 caractere", { TRELLIS_CLIENT_SECRET: "a" }],
+        ["segredo de 31 caracteres", { TRELLIS_CLIENT_SECRET: "abcdefghijklmnopqrstuvwxyz01234" }],
+        ["segredo de 40 iguais", { TRELLIS_CLIENT_SECRET: "q".repeat(40) }],
+      ]),
+    ).toEqual([]);
+    // Controle: o limite (32 caracteres com 8 símbolos distintos ou mais) é aceito.
+    const limite = "abcdefgh".repeat(4);
     const config = loadConfig(
-      validEnv({ TRELLIS_COOKIE_KEYS: `${"x".repeat(32)},${COOKIE_KEY}` }),
+      validEnv({ TRELLIS_COOKIE_KEYS: limite, TRELLIS_CLIENT_SECRET: limite }),
     );
-    expect(config.cookieKeys).toEqual(["x".repeat(32), COOKIE_KEY]);
+    expect(config.clientSecret).toBe(limite);
   });
 
   it("sem id ou segredo do cliente, ou sem redirect_uri", () => {
@@ -118,7 +139,18 @@ describe("loadConfig: a ponte não sobe", () => {
         ["caixa diferente", { TRELLIS_NETWORK: "Base-Sepolia" }],
       ]),
     ).toEqual([]);
-    expect(loadConfig(validEnv({ TRELLIS_NETWORK: "base-mainnet" })).network).toBe("base-mainnet");
+    const mainnet = loadConfig(
+      validEnv({ TRELLIS_NETWORK: "base-mainnet", TRELLIS_RPC_URL: "https://rpc.example.invalid" }),
+    );
+    expect(mainnet.network).toBe("base-mainnet");
+  });
+
+  it("em base-mainnet exige o rpcUrl (o RPC é parte da base confiável)", () => {
+    expect(
+      naoLancaram([["mainnet sem rpcUrl", { TRELLIS_NETWORK: "base-mainnet" }]]),
+    ).toEqual([]);
+    // Controle: em sepolia o rpcUrl continua opcional.
+    expect(loadConfig(validEnv()).rpcUrl).toBeUndefined();
   });
 
   it("com domínio de e-mail que não é .invalid", () => {
@@ -181,16 +213,114 @@ describe("loadConfig: a ponte não sobe", () => {
     expect(naoLancaram(casos)).toEqual([]);
   });
 
-  it("e a mensagem do erro nunca traz o segredo do cliente nem as chaves de cookie", () => {
-    let mensagem = "";
-    try {
-      loadConfig(validEnv({ TRELLIS_NETWORK: "rede-errada" }));
-    } catch (erro) {
-      mensagem = String(erro);
+  it("com URL suja: userinfo, query, fragmento, espaço, controle, barra invertida, host disfarçado de localhost", () => {
+    const sujas = [
+      "https://u:p@ponte.example.invalid",
+      "https://u@ponte.example.invalid",
+      "http://evil@localhost",
+      "http://localhost@evil.invalid",
+      "http://127.0.0.1.evil.invalid",
+      "http://localhost.",
+      "http://[::1]:3000",
+      "https://ponte.example.invalid/?a=1",
+      "https://ponte.example.invalid/#frag",
+      " https://ponte.example.invalid",
+      "https://ponte.example.invalid ",
+      "https://ponte.example.invalid\n",
+      "http://local\thost",
+      "http://localhost\\@evil.invalid",
+    ];
+    const casos: Array<[string, Env]> = [];
+    for (const chave of ["TRELLIS_ISSUER", "TRELLIS_ORIGIN", "TRELLIS_REDIRECT_URI"]) {
+      for (const suja of sujas) casos.push([`${chave} ${JSON.stringify(suja)}`, { [chave]: suja }]);
     }
-    // Premissa: lançou mesmo, por causa da rede.
-    expect(mensagem).not.toBe("");
-    expect(mensagem).not.toContain(CLIENT_SECRET);
-    expect(mensagem).not.toContain(COOKIE_KEY);
+    // O origin é só esquema + host (+ porta): com caminho ou barra final, não é origin.
+    casos.push(["origin com caminho", { TRELLIS_ORIGIN: "https://ponte.example.invalid/x" }]);
+    casos.push(["origin com barra final", { TRELLIS_ORIGIN: "https://ponte.example.invalid/" }]);
+    // O rpcUrl pode ter query (algumas chaves de provedor vão nela), mas não userinfo nem fragmento.
+    casos.push(["rpcUrl com userinfo", { TRELLIS_RPC_URL: "https://u:p@rpc.example.invalid" }]);
+    casos.push(["rpcUrl com fragmento", { TRELLIS_RPC_URL: "https://rpc.example.invalid/#x" }]);
+    expect(naoLancaram(casos)).toEqual([]);
+    // Controles: o que é legítimo continua passando.
+    const ok = loadConfig(
+      validEnv({
+        TRELLIS_REDIRECT_URI: "https://forge.example.invalid:8443/user/oauth2/trellis/callback",
+        TRELLIS_RPC_URL: "https://rpc.example.invalid/v1/abc?k=1",
+      }),
+    );
+    expect(ok.rpcUrl).toBe("https://rpc.example.invalid/v1/abc?k=1");
+  });
+
+  it("TRELLIS_BEHIND_PROXY é obrigatório e só aceita true ou false, em minúsculas", () => {
+    expect(
+      naoLancaram([
+        ["ausente", { TRELLIS_BEHIND_PROXY: undefined }],
+        ["vazio", { TRELLIS_BEHIND_PROXY: "" }],
+        ["TRUE", { TRELLIS_BEHIND_PROXY: "TRUE" }],
+        ["1", { TRELLIS_BEHIND_PROXY: "1" }],
+        ["yes", { TRELLIS_BEHIND_PROXY: "yes" }],
+        ["true com espaço", { TRELLIS_BEHIND_PROXY: "true " }],
+      ]),
+    ).toEqual([]);
+    expect(loadConfig(validEnv({ TRELLIS_BEHIND_PROXY: "true" })).behindProxy).toBe(true);
+    expect(loadConfig(validEnv({ TRELLIS_BEHIND_PROXY: "false" })).behindProxy).toBe(false);
+  });
+});
+
+describe("loadConfig: nenhum erro cita valor de segredo", () => {
+  // Cada caso põe um marcador reconhecível no valor que causa o erro; a mensagem
+  // não pode conter o marcador nem o segredo do cliente nem a chave de cookie boa.
+  const MARCADOR = "MARCADOR-SECRETO-9f3a";
+  const chaveSemD = JSON.stringify({ keys: [{ kty: "RSA", n: MARCADOR, e: "AQAB" }] });
+  const casos: Array<[string, Env]> = [
+    ["rede", { TRELLIS_NETWORK: MARCADOR }],
+    ["jwks que não é JSON", { TRELLIS_JWKS: `{não é json ${MARCADOR}` }],
+    ["jwks com chave sem d", { TRELLIS_JWKS: chaveSemD }],
+    ["jwks sem keys", { TRELLIS_JWKS: JSON.stringify({ outra: MARCADOR }) }],
+    ["cookie curto", { TRELLIS_COOKIE_KEYS: MARCADOR }],
+    ["cookie bom e outro curto", { TRELLIS_COOKIE_KEYS: `${COOKIE_KEY},${MARCADOR}` }],
+    ["segredo do cliente curto", { TRELLIS_CLIENT_SECRET: MARCADOR }],
+    ["lista de permitidos", { TRELLIS_ALLOWLIST: `8010,${MARCADOR}` }],
+    ["TTL", { TRELLIS_SESSION_TTL_S: MARCADOR }],
+    ["proxy", { TRELLIS_BEHIND_PROXY: MARCADOR }],
+    ["domínio de e-mail", { TRELLIS_EMAIL_DOMAIN: MARCADOR }],
+    ["issuer", { TRELLIS_ISSUER: `https://u:${MARCADOR}@ponte.example.invalid` }],
+    ["rpcUrl", { TRELLIS_RPC_URL: `https://u:${MARCADOR}@rpc.example.invalid` }],
+  ];
+
+  it("a mensagem de cada erro não traz o marcador, o segredo do cliente nem as chaves de cookie", () => {
+    const vazaram: string[] = [];
+    const naoLancaram: string[] = [];
+    for (const [nome, overrides] of casos) {
+      let mensagem: string | undefined;
+      try {
+        loadConfig(validEnv(overrides));
+      } catch (erro) {
+        mensagem = String(erro);
+      }
+      if (mensagem === undefined) {
+        naoLancaram.push(nome); // premissa do caso: o erro existe
+      } else if (
+        [MARCADOR, CLIENT_SECRET, COOKIE_KEY].some((segredo) => mensagem?.includes(segredo))
+      ) {
+        vazaram.push(nome);
+      }
+    }
+    expect({ naoLancaram, vazaram }).toEqual({ naoLancaram: [], vazaram: [] });
+  });
+});
+
+describe("BridgeConfig: o objeto não vaza segredo em log", () => {
+  it("JSON.stringify e util.inspect não mostram segredo do cliente, chaves de cookie nem a chave privada", () => {
+    const config = loadConfig(validEnv());
+    const privado = String((JWKS.keys[0] as Record<string, unknown>)["d"]);
+    expect(privado.length).toBeGreaterThan(100); // premissa: existe uma chave privada
+    const textos = [JSON.stringify(config), inspect(config, { depth: 10 }), `${inspect(config)}`];
+    const vazaram = textos.filter((texto) =>
+      [CLIENT_SECRET, COOKIE_KEY, privado].some((segredo) => texto.includes(segredo)),
+    );
+    expect(vazaram).toEqual([]);
+    // Os campos continuam legíveis por código.
+    expect(config.clientSecret).toBe(CLIENT_SECRET);
   });
 });

@@ -23,10 +23,10 @@ afterEach(async () => {
   }
 });
 
-async function subir() {
+async function subir(overrides: Record<string, string | undefined> = {}) {
   const port = await livre();
   const base = `http://127.0.0.1:${port}`;
-  const config = validConfig({ TRELLIS_ISSUER: base, TRELLIS_ORIGIN: base });
+  const config = validConfig({ TRELLIS_ISSUER: base, TRELLIS_ORIGIN: base, ...overrides });
   const provider = createProvider(config);
   const server = createServer(provider.callback());
   await new Promise<void>((ok) => server.listen(port, "127.0.0.1", ok));
@@ -47,6 +47,10 @@ function authorizeUrl(base: string, params: Record<string, string>): string {
 }
 
 describe("provedor OIDC em servidor real", () => {
+  // TEMPORÁRIO: a 2b monta `/interaction/:uid` (a nossa tela de login), e este
+  // teste passa a ser reescrito por prova positiva (a rota da 2b responde e as de
+  // desenvolvimento, `/interaction/:uid/login` e `/confirm`, continuam 404). Hoje a
+  // prova de que o 404 vem de `enabled: false` é o teste de configuração.
   it("as rotas de interação de desenvolvimento dão 404", async () => {
     const { base } = await subir();
     // Premissa: o servidor responde (a discovery existe), então o 404 não é "nada subiu".
@@ -71,6 +75,72 @@ describe("provedor OIDC em servidor real", () => {
     expect(claims).toContain("email");
     const proibidos = ["groups", "preferred_username", "picture"].filter((c) => claims.includes(c));
     expect(proibidos).toEqual([]);
+  });
+
+  it("a discovery não anuncia o que a ponte desligou (PAR, DPoP, logout, offline_access)", async () => {
+    const { base } = await subir();
+    const doc = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()) as Record<
+      string,
+      unknown
+    >;
+    expect(doc["scopes_supported"]).toEqual(["openid"]);
+    const anunciados = [
+      "pushed_authorization_request_endpoint",
+      "dpop_signing_alg_values_supported",
+      "end_session_endpoint",
+      "introspection_endpoint",
+      "revocation_endpoint",
+      "registration_endpoint",
+    ].filter((campo) => campo in doc);
+    expect(anunciados).toEqual([]);
+  });
+
+  it("o cliente estático é válido para o provedor (a 1ª requisição não é a primeira validação)", async () => {
+    const config = validConfig();
+    const provider = createProvider(config);
+    const client = await provider.Client.find(config.clientId);
+    expect(client?.clientId).toBe("forgejo");
+  });
+
+  it("cookies: Secure só quando a ponte está atrás de proxy TLS confiável e o proxy diz https", async () => {
+    const pedir = async (proxy: "true" | "false", cabecalhos: Record<string, string>) => {
+      const { base } = await subir({ TRELLIS_BEHIND_PROXY: proxy });
+      const r = await fetch(authorizeUrl(base, {}), { redirect: "manual", headers: cabecalhos });
+      const cookies = r.headers.getSetCookie().filter((c) => c.startsWith("_interaction="));
+      return { status: r.status, secure: cookies.map((c) => /;\s*secure/i.test(c)) };
+    };
+    const comProxyEHeader = await pedir("true", { "x-forwarded-proto": "https" });
+    const comProxySemHeader = await pedir("true", {});
+    const semProxyComHeader = await pedir("false", { "x-forwarded-proto": "https" });
+    expect({ comProxyEHeader, comProxySemHeader, semProxyComHeader }).toEqual({
+      comProxyEHeader: { status: 303, secure: [true] },
+      comProxySemHeader: { status: 303, secure: [false] },
+      semProxyComHeader: { status: 303, secure: [false] },
+    });
+  });
+
+  it("só aceita o fluxo de código: response_type=id_token e grant_type=refresh_token são recusados", async () => {
+    const { base } = await subir();
+    const ok = await fetch(authorizeUrl(base, {}), { redirect: "manual" });
+    expect(ok.status).toBe(303); // premissa: o pedido de código segue
+    const implicito = await fetch(authorizeUrl(base, { response_type: "id_token", nonce: "n-1" }), {
+      redirect: "manual",
+    });
+    const location = implicito.headers.get("location") ?? "";
+    expect({ interacao: location.includes("/interaction/"), temToken: /[#?&]id_token=/.test(location) }).toEqual({
+      interacao: false,
+      temToken: false,
+    });
+    const basic = Buffer.from(`forgejo:${CLIENT_SECRET}`).toString("base64");
+    const r = await fetch(`${base}/token`, {
+      method: "POST",
+      headers: { authorization: `Basic ${basic}`, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: "qualquer" }).toString(),
+    });
+    expect({ status: r.status, erro: ((await r.json()) as { error?: string }).error }).toEqual({
+      status: 400,
+      erro: "unsupported_grant_type",
+    });
   });
 
   it("authorize sem sessão manda para /interaction/<uid> e põe o cookie _interaction HttpOnly", async () => {
