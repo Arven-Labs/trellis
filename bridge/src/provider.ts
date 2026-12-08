@@ -35,7 +35,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
         grant_types: ["authorization_code"],
         response_types: ["code"],
         // Explícito: o contrato não depende do padrão do `oidc-provider`.
-        token_endpoint_auth_method: "client_secret_basic",
+        token_endpoint_auth_method: "client_secret_post",
       },
     ],
     // Só `openid` no servidor: tira `offline_access` (refresh). `email` e `profile`
