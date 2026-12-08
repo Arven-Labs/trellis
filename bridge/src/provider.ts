@@ -65,7 +65,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
       email: ["email", "email_verified"],
       profile: ["nickname"],
     },
-    conformIdTokenClaims: false,
+    conformIdTokenClaims: true,
     findAccount: async (_ctx, id) => {
       const claims = accountClaims(config, id);
       if (claims === undefined) return undefined;
