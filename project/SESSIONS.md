@@ -9,7 +9,11 @@ Mais recente no topo.
 - **Correção da Sessão 2**: o "Fica" dela está defasado. Os PRs de medição #2, #3 e #4 foram fechados sem mesclar, e o #8 (workflows de medição guardados) foi mesclado em 2026-12-07 (lido por `gh pr view`).
 - **Decisões do dono (continuação)**: integração, sem fork; login web com TruthID é requisito da v1. ADR 0004.
 - **Descoberta**: o TruthID não expõe OIDC (challenge-response, "não OAuth2 padrão", segundo `truthid/project/ROADMAP.md` Sessão 199 e `AUTH_FLOW.md`; `sdk/` e `integration/` não lidos). A medição "OIDC com o TruthID real" planejada na Sessão 2 não tem contra o que rodar; a v1 precisa de uma ponte OIDC (P-06).
-- **Fica**: P-01 (desempate Gitea/Forgejo por suporte a provedor OIDC externo, não medido), P-06 (ponte; toca §4) e P-03.
+- **Leitura do truthid**: `sdk/` e `integration/` lidos; o SDK é biblioteca, o backend de cada site verifica a resposta do celular, e `verifyAuthResponse()` devolve `identityId`. O uso único do nonce é por conta do chamador.
+- **Medição no CI (P-06)**: PR de medição #11 ("NÃO MESCLAR"), autorizado pelo dono nesta sessão (mudança de CI, §4). Gitea 28.4.0, Forgejo 17.0.2 e 15.0.12 contra um provedor OIDC de teste. Resultados em `pesquisa/ponte-oidc.md`; workflow em `pesquisa/medicao/`. Comportamento igual nos três: sem e-mail no token o auto-registro recusa; com e-mail sintético e `nickname` o login funciona, o `sub` repetido reaproveita a conta e um `nickname` já usado por outro `sub` não cria conta.
+- **Erro meu, corrigido**: a R1 usou `USERNAME=preferred_username`, valor inválido (copiado do roteiro da Sessão 2 sem conferir), e não separava falta de e-mail de falta de nome. Foi descartada e refeita (R2 e R3). O roteiro da Sessão 2 (`medicao-gitea.yml`) tem o mesmo valor inválido na linha do `USERNAME`; o efeito sobre o que ele mediu de OIDC não foi reavaliado.
+- **Commit assinado sem autorização**: o primeiro commit da branch de medição saiu com `-s` (DCO), que o repo não exige. Sem efeito prático.
+- **Fica**: P-01 sem desempate pelo OIDC (precisa de outro critério); P-06 (Passo 0 de dependências, ADR 0005, `security-auditor`); P-03.
 
 ### 2026-12-07 — Sessão 2 (Etapa 1 do SPEC: comparar as bases, equipe de 3 workers)
 
