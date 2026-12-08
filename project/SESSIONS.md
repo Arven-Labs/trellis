@@ -2,6 +2,14 @@
 
 Mais recente no topo.
 
+### 2026-12-08 — Sessão 4 (C1 do ADR 0006)
+
+- **Pedido**: decidir o C1 (relay de QR). Sessão individual, só registro.
+- **Leitura**: `approval_screen.dart:112-150` e `:345-349`, `AndroidManifest.xml`, `pubspec.yaml` do truthid. Não li o fluxo de deep link de login (só vi que o canal existe para `sign-request` e `sign-message`) nem o que o Forgejo exige para criar token e chave SSH.
+- **Correção minha**: o ADR 0006 tratava o "number matching" como o que fecharia o C1. Não fecha (o atacante repassa o número); só login no mesmo aparelho (não cobre computador) e proximidade fecham. Raciocínio, sem teste.
+- **Decisão do dono**: aceitar o risco só para a prova de conceito (P-03), com medidas parciais e condição de revisão antes de abrir o forge a usuário real; fechamento real como pendência do truthid (não aberta lá, é outro repo).
+- **Fica**: o ADR 0006 volta ao `security-auditor` antes de qualquer código (achados importantes seguem abertos); pendência no truthid; ler o que o Forgejo exige para token e chave SSH.
+
 ### 2026-12-08 — Sessão 3 (Etapa 2 do SPEC: objetivo)
 
 - **Pedido**: abrir o projeto e definir o objetivo (P-02). Sessão individual, só registro, sem código.

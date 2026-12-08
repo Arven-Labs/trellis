@@ -1,6 +1,6 @@
 # 0006: Ponte OIDC entre o TruthID e o Forgejo
 
-**Data:** 2026-12-08. **Estado:** PROPOSTO e **BLOQUEADO**. Não implementar. O `security-auditor` leu este ADR (2026-12-08) e achou um problema crítico sem solução dentro do trellis: o relay de QR (seção "Bloqueio"). A ponte toca autenticação (AGENTS.md §4): depois de resolver o bloqueio, o ADR volta ao auditor e ao dono.
+**Data:** 2026-12-08. **Estado:** PROPOSTO. O `security-auditor` leu este ADR (2026-12-08) e achou um problema crítico sem solução dentro do trellis: o relay de QR (seção "Relay de QR"). **O dono decidiu em 2026-12-08 aceitar o risco residual só para a prova de conceito (P-03)**, com as condições da seção; o fechamento real fica numa pendência do truthid. Isso destrava só o C1: os achados importantes do auditor (admissão, RPC, chave, sessão, conta local) continuam abertos, e a ponte toca autenticação (AGENTS.md §4), então o ADR volta ao auditor e ao dono antes de qualquer código.
 
 ## Contexto
 O ADR 0004 exige login web com TruthID por uma ponte OIDC, e o 0005 fixa o Forgejo 15 LTS. O TruthID não é provedor OIDC: o SDK é uma biblioteca, e o backend de cada site gera o desafio e verifica a resposta do celular (`truthid/sdk/README.md`, `sdk/typescript/src/client.ts`).
@@ -14,15 +14,23 @@ Fatos lidos no código:
 
 Medido (`project/pesquisa/ponte-oidc.md`, run 47980307871, **contra um provedor de teste**, o `mock-oauth2-server`, que injeta os claims no `id_token`): Gitea e Forgejo, com auto-registro, exigem e-mail e nome no token; `sub` numérico funciona; o mesmo `sub` reaproveita a conta mesmo com `nickname` diferente; um `nickname` já usado por outro `sub` não cria conta.
 
-## Bloqueio: relay de QR (achado crítico C1)
+## Relay de QR (achado crítico C1): risco aceito só para a prova de conceito
 O que este ADR dizia antes ("o SDK assina a `origin`, e o celular a mostra; o que protege é o usuário conferi-la") **estava errado**:
 - O celular mostra o host do **`callbackUrl`** (`approval_screen.dart:345-349`); o `origin` assinado só aparece quando não há `callbackUrl`, e sem `callbackUrl` o celular nem envia a resposta (`:160`). O `callbackUrl` não entra na mensagem assinada. A página `security.mdx:15` do TruthID afirma que a tela mostra o `origin`; o código não confirma.
 - **Cenário:** o atacante abre o login do Forgejo num script, recebe da ponte um desafio real e o serve numa página-isca. A vítima escaneia, o celular mostra o **domínio legítimo da ponte** (é o `callbackUrl`), ela aprova, e o celular responde à ponte com o nonce da interação **do atacante**. A ponte aceita, e o navegador do atacante entra no Forgejo como a vítima. Dali ele cria token de API e chave SSH, e fica.
 - **Conferir a origem não protege** contra o relay de um QR legítimo. A ponte sozinha não fecha isto.
 
-**O que fecharia (decisão fora do trellis):** amarrar navegador e celular, por exemplo com um **código de confirmação** mostrado no navegador e conferido no celular ("number matching"), ou prova de proximidade. Isso exige mudar o app do TruthID e vira item no `PENDING.md` do truthid, com decisão do dono. Medidas parciais na ponte, que **reduzem e não eliminam**: `frame-ancestors 'none'`; mostrar o QR só após um gesto do usuário; renovar o QR a cada poucos segundos (cada novo QR invalida o anterior); e mostrar no navegador "isto vai logar você em <forge>".
+**O que fecharia (decisão fora do trellis):** o relay existe porque a aprovação no celular não está amarrada ao navegador que recebe o login. Só duas coisas amarram:
+- **Login no mesmo aparelho:** o `truthid://` abre o app e o resultado volta ao navegador do próprio celular, o único que tem o cookie da interação; o navegador do atacante não recebe nada. Não protege quem loga pelo computador. O app já registra o esquema `truthid://` (`AndroidManifest.xml:35-40`), mas o canal de deep link só foi visto nas telas de `sign-request` e `sign-message`: **não li** se há fluxo de login por ele.
+- **Prova de proximidade** (Bluetooth, como o FIDO "hybrid"): fecha também o computador, e é a mais pesada. O app não tem Bluetooth hoje (`pubspec.yaml`, sem dependência de BLE).
 
-**Decisão pendente do dono:** (a) mudar o app do TruthID antes da ponte; ou (b) aceitar o risco residual e dizê-lo na ponte. Sem uma das duas, a implementação não começa.
+**Correção:** a versão anterior deste ADR propunha "number matching" como solução. **Não fecha o C1** (confiança média, raciocínio, sem teste): o atacante repassa o número da sessão dele para a página-isca e a vítima o digita. Ele protege contra aprovação às cegas, não contra relay.
+
+**Decisão do dono (2026-12-08): aceitar o risco residual só para a prova de conceito (P-03).**
+- **Medidas parciais na ponte, que reduzem e não eliminam:** `frame-ancestors 'none'`; mostrar o QR só após um gesto do usuário; renovar o QR a cada poucos segundos (cada novo QR invalida o anterior); e mostrar no navegador "isto vai logar você em <forge>".
+- **Condição de validade:** o Forgejo da prova de conceito não tem usuário real nem dado que importe. Antes de abrir o forge a alguém além do dono e de testadores avisados, o risco volta à decisão. O que decide o dano de um relay é o que o Forgejo exige para criar token de API e chave SSH (reautenticação): **não li**.
+- **Dizer o risco na ponte:** o texto da tela de login e o README da ponte afirmam que o login por QR não protege contra relay.
+- **Fechamento real:** pendência no truthid para o login no mesmo aparelho (e, depois, proximidade); sem prazo.
 
 ## Decisão (proposta)
 Um serviço independente, em TypeScript, que:
@@ -67,7 +75,7 @@ Medido em 2026-12-08 (GitHub e registro npm):
 - Fork do forge (ADR 0004); só autoria de commits (ADR 0004); pedir e-mail ao usuário (contraria "sem e-mail"); `deviceAddress` como `sub` (muda por celular).
 
 ## Riscos e limites conhecidos
-- **Relay de QR:** ver "Bloqueio". É o risco que decide se a ponte pode existir.
+- **Relay de QR:** ver "Relay de QR". Risco aceito só para a prova de conceito; decide se o forge pode abrir a usuários reais.
 - **Confiança no RPC:** "falha fechada" cobre RPC que cai, **não** RPC que mente. O SDK aceita o que o RPC devolve para `isDeviceActive` e `getDevice`: um RPC malicioso ou com MITM declara ativo o dispositivo de qualquer atacante e escolhe o `identityId`. O RPC é parte da base confiável. Proposta: nó próprio ou provedor contratado com TLS verificado, leitura em bloco finalizado ou com margem, e, se couber, dois RPCs concordando. As duas leituras do SDK não são atômicas e usam `latest`. Provedor não escolhido; que o RPC público seja impróprio para produção **não foi verificado**.
 - **Chave de assinatura:** o ADR dizia que quem a tem "entra como qualquer usuário". Isso só vale se o Forgejo valida a assinatura do `id_token`; no fluxo de código ele pode dispensar a validação (OIDC Core §3.1.3.7), e **não verifiquei o que o Forgejo faz**. Custódia, rotação (publicar a nova chave antes de assinar com ela, manter a antiga até os tokens em voo expirarem) e resposta a vazamento **não estão desenhadas**, e a rotação do JWKS pelo Forgejo não foi medida.
 - **TTL de 30 s:** o celular cria a sessão on-chain **antes** de responder (`approval_screen.dart:243-293`) e só confere o TTL no toque (`:181`); o SDK confere quando o POST chega. Um bundler lento faz o login negar sem culpa do usuário, e o celular ignora o status HTTP do POST e mostra "concluído" (`:164-170`). Latência **não medida**; o `ttlMs` e a mensagem no navegador dependem dela.
@@ -77,7 +85,7 @@ Medido em 2026-12-08 (GitHub e registro npm):
 - **Não medido:** PKCE com o Forgejo, expiração do `id_token`, `ACCOUNT_LINKING`, se o primeiro login OIDC numa instância vazia vira admin, e tudo com o TruthID real e navegador. Os resultados de C5 e C6 da medição vieram do `Location` e da lista de usuários, não do `/user/settings`.
 
 ## Consequências
-- A ponte guarda o segredo mais sensível do trellis e depende de uma mudança de produto do TruthID (ou de um risco aceito) para o relay de QR.
+- A ponte guarda o segredo mais sensível do trellis e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.
 - A escolha da biblioteca é reversível atrás do módulo da ponte; a troca de `sub` não é (contas já criadas).
 - Cada PR da ponte passa pelo `security-auditor`, com testes primeiro e mutações.
