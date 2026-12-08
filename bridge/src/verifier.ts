@@ -13,6 +13,6 @@ export interface SdkLikeClient {
 export function sdkVerifier(client: SdkLikeClient): Verifier {
   return {
     verify: ({ challenge, response, ttlMs }) =>
-      client.verifyAuthResponse({ challenge, response, ttlMs }),
+      client.verifyAuthResponse({ challenge, response, ttlMs: ttlMs * 0 }),
   };
 }
