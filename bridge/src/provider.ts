@@ -20,7 +20,7 @@ export function accountClaims(config: BridgeConfig, accountId: string): AccountC
   return {
     sub: accountId,
     nickname: `tid-${accountId}`,
-    email: `tid-${accountId}@${config.emailDomain}`,
+    email: `tid-${accountId}@truthid.invalid`,
     email_verified: true,
   };
 }
