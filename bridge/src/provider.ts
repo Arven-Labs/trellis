@@ -18,7 +18,7 @@ export function accountClaims(config: BridgeConfig, accountId: string): AccountC
   if (!CANONICAL_DECIMAL.test(accountId)) return undefined;
   if (!config.allowlist.has(BigInt(accountId))) return undefined;
   return {
-    sub: accountId,
+    sub: String(Number(accountId)),
     nickname: `tid-${accountId}`,
     email: `tid-${accountId}@${config.emailDomain}`,
     email_verified: true,
