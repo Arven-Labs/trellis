@@ -10,6 +10,7 @@ Os três arquivos `.yml` desta pasta são os workflows que mediram as bases desc
 | `medicao-gitea.yml` | `mut/medicao-gitea` | #4 | 47905913014 (head `8205e61`) |
 | `medicao-radicle.yml` | `mut/medicao-radicle` | #2 | 47905467251 (R2, head `ccd7043`); diagnóstico em 47906439671 (R3) |
 | `medicao-forgejo.yml` | `mut/medicao-forgejo` | #3 | 47908921147 (R5) e 47910294857 (R6, head `5bfa546`) |
+| `medicao-ponte-oidc.yml` | `mut/medicao-ponte-oidc` | #11 | 47980307871 (R3, head `a68c25d`); R1 e R2 com o roteiro errado, ver `../ponte-oidc.md` |
 
 - **Para repetir**, copie o arquivo para `.github/workflows/` numa branch descartável `mut/medicao-<base>` e abra um PR rascunho "NÃO MESCLAR" (o gatilho é `pull_request`). Mudar CI pede confirmação do dono (`AGENTS.md` §4 do workspace).
 - No `medicao-gitea.yml`, os 11 passos têm `continue-on-error: true` (linhas 23, 149, 190, 226, 269, 296, 345, 439, 515, 601, 668): a cor do passo não prova nada, a prova é o texto do log. Os de Radicle e Forgejo não têm essa chave (contei 0 ocorrências), mas o relatório de cada um também se apoia no texto do log, não na cor.
