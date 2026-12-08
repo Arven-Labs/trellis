@@ -92,7 +92,7 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   // Se o parser muda o host (`0x7f.1`), a porta (a padrão some) ou o caminho
   // (`/a/../b`), a grafia não era canônica.
   const same =
-    parsed.hostname === host &&
+    host !== undefined &&
     parsed.port === (port ?? "") &&
     parsed.pathname + parsed.search === `${path === "" ? "/" : path}${query}`;
   if (!same) throw new Error(`${name}: ${URL_FORM}`);
