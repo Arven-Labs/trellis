@@ -33,7 +33,6 @@ function send(res: ServerResponse, status: number, ok: boolean): void {
 // Recusa sem ter lido (ou sem poder terminar de ler) o corpo: fecha a conexão
 // depois da resposta. Sem isso o Node lê e descarta o corpo restante sem teto.
 function reject(req: IncomingMessage, res: ServerResponse, status: number): void {
-  res.setHeader("Connection", "close");
   res.once("finish", () => req.destroy());
   send(res, status, false);
 }
