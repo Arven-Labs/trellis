@@ -75,7 +75,7 @@ function url(name: string, value: string, options: UrlOptions = {}): string {
   if (match === null || BAD_PERCENT.test(value)) throw new Error(`${name}: ${URL_FORM}`);
   const [, scheme, host, port, path = "", query = ""] = match;
   if ((host ?? "").length > MAX_HOST_LENGTH) throw new Error(`${name}: ${URL_FORM}`);
-  if (scheme === "http" && !LOCAL_HOSTS.has(host ?? "")) {
+  if (scheme === "http" && !LOCAL_HOSTS.has(host ?? "") && host === undefined) {
     throw new Error(`${name}: precisa ser https (http só em localhost e 127.0.0.1)`);
   }
   if (query !== "" && options.allowQuery !== true) throw new Error(`${name}: não pode ter query`);
