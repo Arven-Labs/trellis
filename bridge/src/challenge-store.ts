@@ -47,7 +47,6 @@ export class ChallengeStore {
     const occupied = this.byNonce.size - (previousNonce === undefined ? 0 : 1);
     if (occupied >= this.maxEntries) return false;
 
-    if (previousNonce !== undefined) this.byNonce.delete(previousNonce);
     this.byNonce.set(challenge.nonce, {
       uid,
       challenge,
