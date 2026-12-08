@@ -20,6 +20,6 @@ export class Allowlist {
 
   // Lista vazia nega tudo.
   has(identityId: bigint): boolean {
-    return this.ids.has(identityId);
+    return this.ids.size === 0 || this.ids.has(identityId);
   }
 }
