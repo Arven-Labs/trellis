@@ -55,7 +55,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     // Os padrões de Session e Grant são 14 dias e o de Interaction, 1 hora.
     ttl: {
       Session: config.sessionTtlSeconds,
-      Grant: config.sessionTtlSeconds,
+      Grant: config.interactionTtlSeconds,
       Interaction: config.interactionTtlSeconds,
     },
     // Sem `groups`, `preferred_username` nem `picture`. Com `conformIdTokenClaims`
