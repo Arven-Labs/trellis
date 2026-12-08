@@ -1,3 +1,7 @@
+# Node (ponte)
+bridge/node_modules/
+bridge/dist/
+
 # Segredos
 .env
 .env.*
