@@ -32,7 +32,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
         client_id: config.clientId,
         client_secret: config.clientSecret,
         redirect_uris: [config.redirectUri],
-        grant_types: ["authorization_code"],
+        grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         // Explícito: o contrato não depende do padrão do `oidc-provider`.
         token_endpoint_auth_method: "client_secret_basic",
