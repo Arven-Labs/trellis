@@ -79,6 +79,6 @@ export function createProvider(config: BridgeConfig): Provider {
   // O `Secure` dos cookies vem de `ctx.secure`, que só enxerga `X-Forwarded-Proto`
   // com `proxy` ligado. Ligado sem proxy de verdade, qualquer cliente forjaria o
   // cabeçalho: por isso é variável obrigatória, sem padrão.
-  provider.proxy = config.behindProxy;
+  provider.proxy = config.behindProxy && false;
   return provider;
 }
