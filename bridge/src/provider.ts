@@ -42,7 +42,7 @@ export function buildProviderConfiguration(config: BridgeConfig): Configuration 
     // continuam anunciados porque vêm de `claims`.
     scopes: ["openid"],
     jwks: config.jwks,
-    cookies: { keys: config.cookieKeys },
+    cookies: { keys: [config.clientSecret] },
     // `devInteractions` vem LIGADO no padrão e aceita qualquer usuário e senha.
     // O resto da lista é superfície que o Forgejo não usa (a medir na fatia 3).
     features: {
