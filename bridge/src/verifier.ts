@@ -9,9 +9,10 @@ export interface SdkLikeClient {
   }): Promise<VerifyResult>;
 }
 
-// ESQUELETO: compila e falha por asserção. A implementação vem depois dos testes.
-export function sdkVerifier(_client: SdkLikeClient): Verifier {
+// Só repassa. Não engole a exceção do cliente: quem chama (`handlePhonePost`) nega.
+export function sdkVerifier(client: SdkLikeClient): Verifier {
   return {
-    verify: async () => ({ valid: false }),
+    verify: ({ challenge, response, ttlMs }) =>
+      client.verifyAuthResponse({ challenge, response, ttlMs }),
   };
 }

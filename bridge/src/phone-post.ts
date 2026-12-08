@@ -1,7 +1,7 @@
 import type { Allowlist } from "./allowlist.js";
 import type { ApprovalBoard } from "./approval-board.js";
 import type { ChallengeStore } from "./challenge-store.js";
-import type { Verifier } from "./types.js";
+import type { PhoneResponse, Verifier } from "./types.js";
 
 export interface PhonePostDeps {
   store: ChallengeStore;
@@ -16,10 +16,50 @@ export interface PhonePostResult {
   ok: boolean;
 }
 
-// ESQUELETO: compila e falha por asserção. A implementação vem depois dos testes.
+const DENY: PhonePostResult = { ok: false };
+const HEX = /^0x[0-9a-fA-F]+$/;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+
+// O corpo vem de rede aberta e o SDK lê `approved` por veracidade ("false" passa):
+// a validação de esquema é feita aqui, antes de gastar o nonce e de chamar o SDK.
+function parseBody(body: unknown): PhoneResponse | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const raw = body as Record<string, unknown>;
+  const { approved, nonce, signature, deviceAddress, sessionSignature } = raw;
+  if (approved !== true) return undefined;
+  if (typeof nonce !== "string" || nonce === "") return undefined;
+  if (typeof signature !== "string" || !HEX.test(signature)) return undefined;
+  if (typeof deviceAddress !== "string" || !ADDRESS.test(deviceAddress)) return undefined;
+  const response: PhoneResponse = { approved, nonce, signature, deviceAddress };
+  if (sessionSignature !== undefined) {
+    if (typeof sessionSignature !== "string" || !HEX.test(sessionSignature)) return undefined;
+    response.sessionSignature = sessionSignature;
+  }
+  return response;
+}
+
 export async function handlePhonePost(
-  _body: unknown,
-  _deps: PhonePostDeps,
+  body: unknown,
+  deps: PhonePostDeps,
 ): Promise<PhonePostResult> {
-  return { ok: false };
+  try {
+    const response = parseBody(body);
+    if (response === undefined) return DENY;
+
+    // Nenhum `await` antes daqui: o nonce é lido e apagado na mesma volta do
+    // laço de eventos, então dois POSTs simultâneos não passam os dois.
+    const taken = deps.store.take(response.nonce);
+    if (taken === undefined) return DENY;
+
+    const result = await deps.verifier.verify({
+      challenge: taken.challenge,
+      response,
+      ttlMs: deps.ttlMs,
+    });
+    if (result.valid !== true || typeof result.identityId !== "bigint") return DENY;
+    if (!deps.allowlist.has(result.identityId)) return DENY;
+    return deps.board.approve(taken.uid, result.identityId) ? { ok: true } : DENY;
+  } catch {
+    return DENY;
+  }
 }

@@ -5,17 +5,39 @@ export interface ApprovalBoardOptions extends Clock {
   maxEntries: number;
 }
 
-// ESQUELETO: compila e falha por asserção. A implementação vem depois dos testes.
-export class ApprovalBoard {
-  constructor(_options: ApprovalBoardOptions) {}
+interface Approval {
+  identityId: bigint;
+  expiresAt: number;
+}
 
-  // Marca "uid aprovado com identityId". Devolve false se o teto foi atingido.
-  approve(_uid: string, _identityId: bigint): boolean {
-    return false;
+export class ApprovalBoard {
+  private readonly approvals = new Map<string, Approval>();
+
+  constructor(private readonly options: ApprovalBoardOptions) {}
+
+  // Marca "uid aprovado com identityId". A 1ª aprovação da interação vale: uma
+  // 2ª não troca a identidade. Devolve false se já existe ou se o teto foi atingido.
+  approve(uid: string, identityId: bigint): boolean {
+    this.purgeExpired();
+    if (this.approvals.has(uid)) return false;
+    if (this.approvals.size >= this.options.maxEntries) return false;
+    this.approvals.set(uid, { identityId, expiresAt: this.options.now() + this.options.ttlMs });
+    return true;
   }
 
   // Uso único: devolve a identidade e apaga. Expirada ou ausente: undefined.
-  consume(_uid: string): bigint | undefined {
-    return undefined;
+  consume(uid: string): bigint | undefined {
+    const approval = this.approvals.get(uid);
+    if (approval === undefined) return undefined;
+    this.approvals.delete(uid);
+    if (this.options.now() > approval.expiresAt) return undefined;
+    return approval.identityId;
+  }
+
+  private purgeExpired(): void {
+    const now = this.options.now();
+    for (const [uid, approval] of this.approvals) {
+      if (now > approval.expiresAt) this.approvals.delete(uid);
+    }
   }
 }
