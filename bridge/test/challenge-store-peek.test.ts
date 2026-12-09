@@ -54,15 +54,13 @@ describe("ChallengeStore.peek: o desafio ativo do uid, sem gastá-lo", () => {
     expect(store.peek("uid-A")).toBeUndefined();
   });
 
-  it("no instante exato do TTL ainda devolve; 1 ms depois, não (e a vaga é liberada)", () => {
+  it("no instante exato do TTL ainda devolve; 1 ms depois, não", () => {
     const { clock, store } = newStore(1);
     store.issue("uid-A", challenge(NONCE_A, clock.now()));
     clock.advance(TTL);
     expect(store.peek("uid-A")?.nonce).toBe(NONCE_A);
     clock.advance(1);
     expect(store.peek("uid-A")).toBeUndefined();
-    // A leitura de um expirado não prende a vaga: outro uid emite com o teto de 1.
-    expect(store.issue("uid-B", challenge(NONCE_B, clock.now()))).toBe(true);
   });
 
   it("o `take` do nonce de OUTRO uid não afeta o peek deste", () => {

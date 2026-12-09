@@ -39,10 +39,11 @@ describe("ApprovalBoard.has: há aprovação do uid, sem consumi-la", () => {
     expect(board.has("uid-A")).toBe(false);
   });
 
-  it("a leitura de uma aprovação expirada não gasta nem apaga a de outro uid", () => {
+  it("a leitura de uma aprovação expirada não afeta a de outro uid", () => {
     const { clock, board } = newBoard();
     board.approve("uid-A", 7n);
     clock.advance(TTL + 1);
+    expect(board.has("uid-A")).toBe(false); // expirada, antes de qualquer approve apagá-la
     board.approve("uid-B", 8n);
     expect(board.has("uid-A")).toBe(false);
     expect(board.has("uid-B")).toBe(true);

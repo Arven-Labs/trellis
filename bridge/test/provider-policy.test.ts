@@ -1,3 +1,4 @@
+import { interactionPolicy } from "oidc-provider";
 import { describe, expect, it } from "vitest";
 import { buildProviderConfiguration } from "../src/provider.js";
 import { validConfig } from "./config-helpers.js";
@@ -60,10 +61,24 @@ describe("interactions.policy: o login sempre pede o QR", () => {
     expect(aceitos).toEqual([]);
   });
 
-  it("as checagens e prompts padrão continuam (nada foi apagado)", () => {
+  it("as checagens e prompts padrão continuam, na ordem, e só `always_qr` foi acrescentada", () => {
     const { policy, login } = loginChecks();
-    expect(policy?.map((p) => p.name)).toEqual(["login", "consent"]);
-    const razoes = (login?.checks ?? []).map((c) => c.reason);
-    expect(razoes).toEqual(expect.arrayContaining(["no_session", "max_age", "id_token_hint"]));
+    const base = interactionPolicy.base();
+    expect(policy?.map((p) => p.name)).toEqual(base.map((p) => p.name));
+    const baseLogin = base.find((p) => p.name === "login");
+    expect((login?.checks ?? []).map((c) => c.reason)).toEqual([
+      ...(baseLogin?.checks ?? []).map((c) => c.reason),
+      "always_qr",
+    ]);
+    const baseConsent = base.find((p) => p.name === "consent");
+    const consent = policy?.find((p) => p.name === "consent");
+    expect((consent?.checks ?? []).map((c) => c.reason)).toEqual(
+      (baseConsent?.checks ?? []).map((c) => c.reason),
+    );
+  });
+
+  it("a recusa de `always_qr` é `login_required` (é o que o RP com prompt=none recebe)", () => {
+    const { login } = loginChecks();
+    expect(login?.checks.find((c) => c.reason === "always_qr")?.error).toBe("login_required");
   });
 });

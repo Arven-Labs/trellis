@@ -16,8 +16,8 @@ function naoLancaram(casos: Array<[string, Env]>): string[] {
   return falhas;
 }
 
-// Tetos copiados do código (limits.ts: MAX_ENTRIES e MAX_TTL_MS; phone-endpoint.ts:
-// MAX_BODY_BYTES_LIMIT). O teto do corpo é 65_536.
+// Tetos copiados do código (limits.ts: MAX_ENTRIES, MAX_TTL_MS, MAX_BODY_BYTES_LIMIT e
+// MAX_PHONE_TIMEOUT_MS).
 const LIMITES = [
   ["TRELLIS_PHONE_RATE_MAX", 100_000],
   ["TRELLIS_PHONE_RATE_WINDOW_MS", 3_600_000],
@@ -78,13 +78,25 @@ describe("loadConfig: limites do endpoint do celular", () => {
     const base = { TRELLIS_CHALLENGE_TTL_MS: "30000" };
     expect(loadConfig(validEnv({ ...base, TRELLIS_VERIFY_TIMEOUT_MS: "29999" })).verifyTimeoutMs).toBe(29_999);
     expect(loadConfig(validEnv({ ...base, TRELLIS_READ_TIMEOUT_MS: "30000" })).readTimeoutMs).toBe(30_000);
-    expect(
-      naoLancaram([
-        ["verify == TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30000" }],
-        ["verify > TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30001" }],
-        ["read > TTL", { ...base, TRELLIS_READ_TIMEOUT_MS: "30001" }],
-      ]),
-    ).toEqual([]);
+    const casos: Array<[string, Env, string]> = [
+      ["verify == TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30000" }, "TRELLIS_VERIFY_TIMEOUT_MS"],
+      ["verify > TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30001" }, "TRELLIS_VERIFY_TIMEOUT_MS"],
+      ["read > TTL", { ...base, TRELLIS_READ_TIMEOUT_MS: "30001" }, "TRELLIS_READ_TIMEOUT_MS"],
+    ];
+    const errados: string[] = [];
+    for (const [nome, env, variavel] of casos) {
+      try {
+        loadConfig(validEnv(env));
+        errados.push(`${nome}: não lançou`);
+      } catch (erro) {
+        const msg = String((erro as Error).message);
+        // A mensagem aponta a variável certa e a regra (TTL do desafio), não o valor.
+        if (!msg.startsWith(variavel) || !msg.includes("TRELLIS_CHALLENGE_TTL_MS")) {
+          errados.push(`${nome}: ${msg}`);
+        }
+      }
+    }
+    expect(errados).toEqual([]);
   });
 
   it("a mensagem de erro cita só o nome da variável", () => {

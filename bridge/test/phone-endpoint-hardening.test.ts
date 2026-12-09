@@ -3,7 +3,7 @@ import type { Server } from "node:http";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_TTL_MS } from "../src/limits.js";
+import { MAX_PHONE_TIMEOUT_MS } from "../src/limits.js";
 import { createPhoneHandler } from "../src/phone-endpoint.js";
 import type { PhoneHandlerOptions } from "../src/phone-endpoint.js";
 import { handlePhonePost } from "../src/phone-post.js";
@@ -61,7 +61,7 @@ describe("createPhoneHandler: limites validados na construção (I-1)", () => {
         // esperado
       }
     }
-    for (const v of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, MAX_TTL_MS + 1]) {
+    for (const v of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, MAX_PHONE_TIMEOUT_MS + 1]) {
       try {
         createPhoneHandler(montar({ readTimeoutMs: v }).options);
         aceitos.push(`readTimeoutMs=${String(v)}`);
@@ -71,7 +71,7 @@ describe("createPhoneHandler: limites validados na construção (I-1)", () => {
     }
     expect(aceitos).toEqual([]);
     expect(() => createPhoneHandler(montar({ maxBodyBytes: TETO_CORPO }).options)).not.toThrow();
-    expect(() => createPhoneHandler(montar({ readTimeoutMs: MAX_TTL_MS }).options)).not.toThrow();
+    expect(() => createPhoneHandler(montar({ readTimeoutMs: MAX_PHONE_TIMEOUT_MS }).options)).not.toThrow();
   });
 
   it("copia as opções: mudá-las depois da construção não solta o teto do corpo", async () => {

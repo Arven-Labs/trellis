@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { handlePhonePost } from "../src/phone-post.js";
-import { MAX_TTL_MS } from "../src/limits.js";
+import { MAX_PHONE_TIMEOUT_MS } from "../src/limits.js";
 import { NONCE_A, validBody, world, type VerifyImpl } from "./helpers.js";
 
 const dorme = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -45,14 +45,14 @@ describe("handlePhonePost: prazo do verificador", () => {
 
   it("verifyTimeoutMs inválido nega sem chamar o verificador, e o teto exato vale", async () => {
     const aceitos: string[] = [];
-    for (const v of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, MAX_TTL_MS + 1]) {
+    for (const v of [Number.NaN, 0, -1, 1.5, Number.POSITIVE_INFINITY, MAX_PHONE_TIMEOUT_MS + 1]) {
       const w = world({ verifyTimeoutMs: v });
       const r = await comSentinela(handlePhonePost(validBody(NONCE_A), w.deps));
       if (r !== PENDENTE && r.ok) aceitos.push(String(v));
       if (w.calls.length > 0) aceitos.push(`chamou com ${String(v)}`);
     }
     expect(aceitos).toEqual([]);
-    const w = world({ verifyTimeoutMs: MAX_TTL_MS });
+    const w = world({ verifyTimeoutMs: MAX_PHONE_TIMEOUT_MS });
     expect(await comSentinela(handlePhonePost(validBody(NONCE_A), w.deps))).toEqual({ ok: true });
   });
 });
