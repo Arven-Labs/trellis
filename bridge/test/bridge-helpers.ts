@@ -170,6 +170,53 @@ export async function retomar(
   return { status: res.status, location: destino, code };
 }
 
+// Como `retomar`, mas faz o que o navegador faria com a página de formulário
+// auto-enviado (`formPost` do provedor, usada na troca de conta): lê `action` e os
+// `input` ocultos, envia o POST e segue os redirects. A `trilha` diz o que aconteceu.
+export async function seguirAteCode(
+  base: string,
+  jar: Jar,
+  location: string,
+  maxHops = 6,
+): Promise<{ code: string | undefined; trilha: string[] }> {
+  const trilha: string[] = [];
+  let proximo: { url: string; form?: URLSearchParams } | undefined = {
+    url: location.startsWith("http") ? location : `${base}${location}`,
+  };
+  for (let i = 0; i < maxHops && proximo !== undefined; i += 1) {
+    const { url, form } = proximo;
+    const res: Response = await pedir(
+      jar,
+      url,
+      form === undefined
+        ? {}
+        : {
+            method: "POST",
+            body: form.toString(),
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+          },
+    );
+    const destino = res.headers.get("location");
+    const corpo = res.status === 200 ? await res.text() : (await res.text(), "");
+    trilha.push(`${form === undefined ? "GET" : "POST"} ${url.replace(base, "")} -> ${res.status} ${destino ?? corpo.slice(0, 200)}`);
+    if (destino !== null && destino.startsWith(REDIRECT_URI)) {
+      return { code: new URL(destino).searchParams.get("code") ?? undefined, trilha };
+    }
+    if (destino !== null) {
+      proximo = { url: destino.startsWith("http") ? destino : `${base}${destino}` };
+      continue;
+    }
+    const acao = /<form[^>]*action="([^"]+)"/.exec(corpo)?.[1];
+    if (acao === undefined) return { code: undefined, trilha };
+    const campos = new URLSearchParams();
+    for (const m of corpo.matchAll(/<input[^>]*name="([^"]+)"[^>]*value="([^"]*)"/g)) {
+      campos.set(m[1] ?? "", m[2] ?? "");
+    }
+    proximo = { url: acao.replace(/&amp;/g, "&"), form: campos };
+  }
+  return { code: undefined, trilha };
+}
+
 export async function trocarPorToken(
   base: string,
   code: string,

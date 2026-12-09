@@ -7,8 +7,8 @@ import {
   fecharPontes,
   finalizar,
   payloadDoIdToken,
-  pedir,
   retomar,
+  seguirAteCode,
   subirPonte,
   trocarPorToken,
   verTelaEAprovar,
@@ -102,16 +102,13 @@ describe("fluxo ponta a ponta: /auth → QR → celular → finish → code → 
     await verTelaEAprovar(p.base, jar, dois.uid);
     const fimDois = await finalizar(p.base, jar, dois.uid);
     expect(fimDois.status).toBe(303);
-    let r = await retomar(p.base, jar, fimDois.headers.get("location") ?? "");
-    // Se o provedor pedir a confirmação de saída da sessão anterior (end_session_confirm),
-    // a retomada não chega ao cliente: o resultado desta medição vai para o registro.
-    if (r.code === undefined && r.location.includes("/session/end/confirm")) {
-      const confirma = await pedir(jar, r.location.startsWith("http") ? r.location : `${p.base}${r.location}`);
-      r = { status: confirma.status, location: confirma.headers.get("location") ?? "", code: undefined };
-    }
-    expect(r.location).toContain("code=");
-    const code = new URL(r.location).searchParams.get("code") ?? "";
-    const claims = payloadDoIdToken((await trocarPorToken(p.base, code)).body["id_token"]);
+    // Com a sessão de outra conta viva, o provedor devolve um formulário auto-enviado
+    // para `/session/end/confirm` (logout da sessão anterior): `seguirAteCode` faz o que o
+    // navegador faria. A `trilha` entra no registro da medição.
+    const r = await seguirAteCode(p.base, jar, fimDois.headers.get("location") ?? "");
+    expect(r.trilha.join("\n")).toContain("/session/end/confirm");
+    expect({ code: r.code !== undefined, trilha: r.trilha }).toEqual({ code: true, trilha: r.trilha });
+    const claims = payloadDoIdToken((await trocarPorToken(p.base, r.code ?? "")).body["id_token"]);
     expect(claims["sub"]).toBe(ID_B.toString());
   });
 });
