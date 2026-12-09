@@ -235,7 +235,7 @@ export function loadConfig(env: Env): BridgeConfig {
       "TRELLIS_HTTP_HEADERS_TIMEOUT_MS: não pode passar de TRELLIS_HTTP_REQUEST_TIMEOUT_MS",
     );
   }
-  if (config.readTimeoutMs > config.httpRequestTimeoutMs) {
+  if (config.readTimeoutMs >= config.httpRequestTimeoutMs) {
     throw new Error("TRELLIS_READ_TIMEOUT_MS: não pode passar de TRELLIS_HTTP_REQUEST_TIMEOUT_MS");
   }
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
