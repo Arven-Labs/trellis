@@ -139,11 +139,17 @@ describe("createPhoneHandler: recusa antes da leitura fecha a conexão (I-3)", (
 
 // Fala HTTP crua: o `fetch` põe Content-Length e Content-Type sozinho, então não
 // alcança chunked, gotejamento nem cabeçalho ausente.
-async function bruto(port: number, partes: Array<[number, string]>, esperaMs = 1_000): Promise<string> {
+async function bruto(
+  port: number,
+  partes: Array<[number, string]>,
+  esperaMs = 1_000,
+  marcas: { resposta?: number; fim?: number } = {},
+): Promise<string> {
   const socket = connect(port, "127.0.0.1");
   const recebido = new Promise<string>((ok) => {
     let texto = "";
     socket.on("data", (d) => {
+      marcas.resposta ??= Date.now();
       texto += d.toString();
       if (texto.includes('"ok":')) ok(texto);
     });
@@ -154,6 +160,7 @@ async function bruto(port: number, partes: Array<[number, string]>, esperaMs = 1
     if (atrasoMs > 0) await dorme(atrasoMs);
     if (!socket.destroyed) socket.write(dados);
   }
+  marcas.fim = Date.now();
   const resposta = await Promise.race([recebido, dorme(esperaMs).then(() => "PENDENTE")]);
   socket.destroy();
   return resposta;
@@ -197,21 +204,31 @@ describe("createPhoneHandler: o prazo de leitura é TOTAL, não ocioso", () => {
       "POST /phone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 500\r\n\r\n";
     const gotas: Array<[number, string]> = [[0, cabecalho]];
     for (let i = 0; i < 20; i++) gotas.push([30, " "]);
-    const r = await bruto(port, gotas, 3_000);
+    const marcas: { resposta?: number; fim?: number } = {};
+    const r = await bruto(port, gotas, 3_000, marcas);
     expect(r.split("\r\n")[0]).toBe("HTTP/1.1 400 Bad Request");
     expect(w.calls).toHaveLength(0);
+    // O 400 chega ENQUANTO o cliente ainda goteja (as gotas duram ~600 ms): com um
+    // prazo ocioso (reiniciado a cada byte) o corte só viria depois da última gota.
+    expect(marcas.resposta).toBeDefined();
+    expect(marcas.fim).toBeDefined();
+    expect((marcas.resposta ?? Number.POSITIVE_INFINITY) < (marcas.fim ?? 0)).toBe(true);
   });
 
   it("readTimeoutMs lido por referência: mudá-lo depois da construção não afeta o caminho feliz", async () => {
     const { options } = montar({ readTimeoutMs: 5_000 });
-    const { url } = await subir(options);
+    const { port } = await subir(options);
     options.readTimeoutMs = Number.NaN; // `setTimeout(fn, NaN)` dispara em 1 ms
-    const r = await fetch(url, {
-      method: "POST",
-      body: JSON.stringify(validBody(NONCE_A)),
-      headers: { "content-type": "application/json" },
-    });
-    expect(r.status).toBe(200);
+    const corpo = JSON.stringify(validBody(NONCE_A));
+    // O corpo chega 80 ms depois dos cabeçalhos: um prazo de 1 ms já teria cortado.
+    const r = await bruto(port, [
+      [
+        0,
+        `POST /phone HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: ${corpo.length}\r\n\r\n`,
+      ],
+      [80, corpo],
+    ]);
+    expect(r.split("\r\n")[0]).toBe("HTTP/1.1 200 OK");
   });
 });
 
