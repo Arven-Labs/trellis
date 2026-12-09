@@ -28,8 +28,9 @@ describe("fluxo ponta a ponta: /auth → QR → celular → finish → code → 
     expect(fim.status).toBe(303);
     const resume = fim.headers.get("location") ?? "";
     expect(resume).toContain(`/auth/${uid}`);
-    // MEDIDO AQUI (Etapa 0, itens 1 e 2): o cookie `_interaction` chegou ao POST e o Grant
-    // dispensa o consent: a retomada vai direto ao cliente, com o state de volta.
+    // MEDIDO AQUI (Etapa 0, itens 1 e 2), só no servidor: o POST com o cookie `_interaction`
+    // é aceito (o jar reenvia todo cookie; o que um navegador envia sob SameSite=lax NÃO foi
+    // medido) e o Grant dispensa o consent: a retomada vai direto ao cliente, com o state.
     const r = await retomar(p.base, jar, resume);
     expect(r.location).toContain("state=meu-estado");
     expect(r.location).not.toContain("/interaction/");

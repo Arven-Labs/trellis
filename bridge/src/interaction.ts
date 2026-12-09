@@ -25,8 +25,9 @@ export interface InteractionHandlers {
   finish(req: IncomingMessage, res: ServerResponse, urlUid: string): Promise<void>;
 }
 
-// Resposta única para toda recusa: o corpo não diz se faltou cookie, o uid não bateu, a
-// aprovação não existe ou a identidade saiu da lista. Nunca leva `Location`.
+// Corpo único para toda recusa: não diz se faltou cookie, o uid não bateu, a aprovação
+// não existe ou a identidade saiu da lista. Nunca leva `Location`. Se a resposta já
+// começou (erro depois do 303 do provedor), só a encerra. Método errado dá 405 no roteador.
 function deny(res: ServerResponse): void {
   if (res.headersSent) {
     res.end();

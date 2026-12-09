@@ -28,8 +28,10 @@ export interface Bridge {
   board: ApprovalBoard;
 }
 
-// Teto de desafios e de aprovações em memória (palpite, não medido): a taxa do celular
-// limita o `/phone`, mas cada recarga de tela de uma interação nova emite um desafio.
+// Teto de desafios e de aprovações em memória (palpite, não medido). NÃO é o limite
+// efetivo: o adaptador em memória do `oidc-provider` é um LRU de 1.000 entradas
+// (Interaction, Session, Grant e Code juntos), e `/auth` não tem limite de taxa; 1.000
+// autorizações expulsam interações legítimas bem antes deste teto (limite aberto, ADR 0006).
 const MAX_PENDING = 10_000;
 
 const INTERACTION = /^\/interaction\/([A-Za-z0-9_-]{1,128})$/;
