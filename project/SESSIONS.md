@@ -8,7 +8,8 @@ Mais recente no topo.
 - **Medido** (ADR 0006, seção "Fatia 3, etapa 0"): o npm só tem o `truthid-sdk` 0.2.1, com `viem ^1.21.4` e 3 vulnerabilidades altas pelo `ws`; o fonte 0.3.0 (`viem ^2.58.10`) não foi publicado. A lógica de `verifyAuthResponse` é a mesma. **O SDK não aceita `AbortSignal`**, o que derrubou uma premissa do plano.
 - **Decisões do dono**: a 3a espera o `truthid-sdk` 0.3.x publicado; o `AbortSignal` sai da fatia 3 e vira limite aberto. Não escrevi código nem toquei no `bridge/`. **Em aberto**: se a 3b segue antes, com SDK e QR injetados.
 - **Não medido**: alcance do `ws` pelo `viem` 1.x, o SDK 0.3.0, a saúde do `qrcode`.
-- PR: só registro (este).
+- PR: só registro (#168, mesclado).
+- **3b feita** (plano aprovado em plan mode; PR de medição descartável #169, fechado): a ponte real contra o Forgejo 15.0.12 real, com verificador e QR falsos e `fetch` no lugar de navegador (ADR 0006, "Fatia 3b", com a condição no título). Run `48308032739` (head `f6c2349`): S1 a S6 OK. Achados: o Forgejo **não envia PKCE**; pede só `openid email profile`; o logout dele não toca a ponte e o login seguinte pede o QR de novo; fora da lista não cria conta; troca de identidade com a sessão viva funciona. A 1ª rodada (`48307711449`) reprovou 3 cenários por defeito do meu roteiro (a API do Forgejo não aceitou o cookie de sessão), corrigido e repetido uma vez. Sem aviso de configuração nos dois logs lidos antes dos resultados. **Não medido:** `SameSite`/CSP em navegador real, relay C1, TruthID real.
 
 ### 2026-12-09 — Sessão 8 (fatia 2b-2b da ponte: servidor, rotas de interação, Grant, fluxo ponta a ponta)
 

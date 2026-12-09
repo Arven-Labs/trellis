@@ -189,6 +189,21 @@ Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **C
 
 **Decisões do dono (2026-12-09):** (1) a fatia 3a (SDK real, QR, ponto de entrada, trava `TRELLIS_POC_RELAY_ACCEPTED`) **espera a publicação do `truthid-sdk` 0.3.x** com `viem` 2.x e `npm audit` limpo; ao sair, a etapa 0 se repete sobre o tarball novo. (2) O `AbortSignal` no `Verifier` **sai da fatia 3**: o corte do RPC continua sendo o `Promise.race` com `verifyTimeoutMs` (só a resposta tardia é descartada, o RPC segue rodando; `phoneRateMax` limita o dano). Fica como limite aberto. **Em aberto:** se a 3b (Forgejo real no CI) segue antes, com SDK e QR injetados; então o login medido não exercita o TruthID real.
 
+## Fatia 3b: ponte real contra Forgejo 15.0.12 real, medido (2026-12-09)
+
+**Condição do ambiente (vale para toda linha):** verificador FALSO que aprova (sem TruthID e sem RPC), QR falso (só o nonce), `fetch` no lugar de navegador (o jar reenvia todo cookie do host e **não aplica `Path`, `SameSite`, `Secure` nem CSP**), SQLite, HTTP local sem proxy (`TRELLIS_BEHIND_PROXY=false`), rede do host, `ACCOUNT_LINKING=disabled`, `REGISTER_EMAIL_CONFIRM=false`, `EXTERNAL_USER_DISABLE_FEATURES=manage_password`, admin criado por CLI antes. Mede a ponte e o Forgejo com essa configuração, **não o TruthID, o relay C1 nem o Chrome**. PR de medição #169 (descartável, fechado), run `48308032739` (head `f6c2349`, a rodada que vale), código e workflow em `project/pesquisa/medicao/`. Antes dos resultados li os avisos: nenhum `[W]`, `warn`, `not valid` nem `fallback` no Forgejo; a ponte só imprimiu os avisos já conhecidos do `oidc-provider` (adaptador em memória, `ttl` padrão). A 1ª rodada (`48307711449`, head `54c35ee`) reprovou S1, S4 e S6 por defeito do meu roteiro (a API do Forgejo não aceitou o cookie de sessão e o driver não leu o usuário); o protocolo já passava (`callback` 303, `/user/settings` 200). O roteiro passou a ler o usuário do HTML de `/user/settings`.
+
+| Cenário | Medido |
+|---|---|
+| S1 login de 8010 | `/user/oauth2/trellis` do Forgejo → `/auth` → `/interaction/<uid>` → `/phone` 200 → `finish` 303 → `code` → callback 303 `/`, `/user/settings` 200. Conta `tid-8010`, `login_name` `8010`, e-mail `tid-8010@truthid.invalid`, **não admin** |
+| S2 PKCE | o Forgejo 15.0.12 **não enviou** `code_challenge` nem `code_challenge_method` no `/auth`; o login terminou assim. **PKCE segue "não exigido por ora"**: ligar a exigência na ponte quebraria o login do Forgejo medido |
+| S3 `offline_access` | o Forgejo pediu só `scope=openid email profile`. Sonda direta com `openid offline_access`: o `/auth` **não recusou** (303 para a interação, o escopo é ignorado por `scopes: ["openid"]`); **não medi** se algum refresh token sai, porque a sonda parou na interação |
+| S4 logout | `POST /user/logout` no Forgejo (sem CSRF, 200) encerra a sessão dele (`/user/settings` volta 303). A sessão da ponte continua viva, e o novo login **pediu o QR de novo** (`always_qr`) e fechou com `tid-8010` |
+| S5 controle negativo (9999, fora da lista) | `/phone` 400, `finish` 400 sem `Location`, **nenhuma conta criada**; a negação é da ponte, o verificador falso aprovou |
+| S6 8011 com a sessão da ponte viva (8010) | o provedor devolveu o formulário de `/session/end/confirm`, o driver o enviou (o que o navegador faria), terminou no callback e a sessão do Forgejo é `tid-8011` |
+
+**Não medido (continua aberto):** `SameSite`, `Path` e CSP `form-action` num navegador real (o jar do driver não os aplica; o S6 depende de o navegador enviar o formulário `formPost`); o relay C1; o TruthID real; se o logout sem CSRF (S4) vale também num navegador; e se um refresh token sai com `offline_access` (S3).
+
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.
