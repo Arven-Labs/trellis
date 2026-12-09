@@ -214,7 +214,7 @@ export function loadConfig(env: Env): BridgeConfig {
     verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
     readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
     httpHeadersTimeoutMs: integer(env, "TRELLIS_HTTP_HEADERS_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
-    httpRequestTimeoutMs: integer(env, "TRELLIS_HTTP_REQUEST_TIMEOUT_MS", MAX_HTTP_REQUEST_TIMEOUT_MS),
+    httpRequestTimeoutMs: integer(env, "TRELLIS_HTTP_REQUEST_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
     httpMaxConnections: integer(env, "TRELLIS_HTTP_MAX_CONNECTIONS", MAX_ENTRIES),
   };
   // O desafio NÃO é reconferido depois do `await` do verificador (o `take` confere a
