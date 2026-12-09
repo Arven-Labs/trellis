@@ -47,6 +47,12 @@ export class ApprovalBoard {
     return approval.identityId;
   }
 
+  // Há aprovação vigente do uid? Não a consome (o `consume` é só do `finish`).
+  has(uid: string): boolean {
+    const approval = this.approvals.get(uid);
+    return approval !== undefined && this.now() <= approval.expiresAt;
+  }
+
   private purgeExpired(): void {
     const now = this.now();
     for (const [uid, approval] of this.approvals) {

@@ -5,6 +5,11 @@
 // prática (erro de zeros ou de unidade), então há um teto superior.
 export const MAX_TTL_MS = 3_600_000; // 1 hora
 export const MAX_ENTRIES = 100_000;
+// Teto dos prazos do endpoint do celular (leitura do corpo e verificador): uma conexão
+// lenta ou um RPC pendurado seguram socket e memória por até esse tempo.
+export const MAX_PHONE_TIMEOUT_MS = 60_000;
+// Teto do corpo do POST do celular: o corpo válido tem ~450 bytes.
+export const MAX_BODY_BYTES_LIMIT = 65_536;
 
 export function isPositiveSafeInteger(value: unknown, max: number): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= max;
