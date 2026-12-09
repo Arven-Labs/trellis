@@ -68,6 +68,11 @@ export class ChallengeStore {
     return { uid: entry.uid, challenge: entry.challenge };
   }
 
+  // ESQUELETO: devolve sempre undefined até os testes existirem.
+  peek(_uid: string): Challenge | undefined {
+    return undefined;
+  }
+
   private purgeExpired(): void {
     const now = this.now();
     for (const [nonce, entry] of this.byNonce) {

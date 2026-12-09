@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import type { Env } from "../src/config.js";
+import { validEnv } from "./config-helpers.js";
+
+function naoLancaram(casos: Array<[string, Env]>): string[] {
+  const falhas: string[] = [];
+  for (const [nome, overrides] of casos) {
+    try {
+      loadConfig(validEnv(overrides));
+      falhas.push(nome);
+    } catch {
+      // esperado
+    }
+  }
+  return falhas;
+}
+
+// Tetos copiados do código (limits.ts: MAX_ENTRIES e MAX_TTL_MS; phone-endpoint.ts:
+// MAX_BODY_BYTES_LIMIT). O teto do corpo é 65_536.
+const LIMITES = [
+  ["TRELLIS_PHONE_RATE_MAX", 100_000],
+  ["TRELLIS_PHONE_RATE_WINDOW_MS", 3_600_000],
+  ["TRELLIS_PHONE_BODY_MAX_BYTES", 65_536],
+  ["TRELLIS_VERIFY_TIMEOUT_MS", 3_600_000],
+  ["TRELLIS_READ_TIMEOUT_MS", 3_600_000],
+] as const;
+
+describe("loadConfig: limites do endpoint do celular", () => {
+  it("lê as cinco variáveis como números", () => {
+    const config = loadConfig(validEnv());
+    expect({
+      rate: config.phoneRateMax,
+      janela: config.phoneRateWindowMs,
+      corpo: config.phoneBodyMaxBytes,
+      verify: config.verifyTimeoutMs,
+      leitura: config.readTimeoutMs,
+    }).toEqual({ rate: 30, janela: 60_000, corpo: 8_192, verify: 10_000, leitura: 10_000 });
+  });
+
+  it("cada variável é obrigatória e recusa NaN, zero, negativo, decimal, formato torto e acima do teto", () => {
+    const casos: Array<[string, Env]> = [];
+    for (const [chave, teto] of LIMITES) {
+      casos.push([`${chave} ausente`, { [chave]: undefined }]);
+      for (const ruim of ["NaN", "0", "-1", "1.5", "abc", "", `${teto + 1}`, "Infinity", "1e3", "0x10", " 5", "05", "+5"]) {
+        casos.push([`${chave}=${ruim}`, { [chave]: ruim }]);
+      }
+    }
+    expect(naoLancaram(casos)).toEqual([]);
+  });
+
+  it("o teto exato de cada variável passa (controle da recusa acima)", () => {
+    const config = loadConfig(
+      validEnv({
+        TRELLIS_CHALLENGE_TTL_MS: "3600000",
+        TRELLIS_PHONE_RATE_MAX: "100000",
+        TRELLIS_PHONE_RATE_WINDOW_MS: "3600000",
+        TRELLIS_PHONE_BODY_MAX_BYTES: "65536",
+        TRELLIS_VERIFY_TIMEOUT_MS: "3599999", // < TTL do desafio (regra cruzada)
+        TRELLIS_READ_TIMEOUT_MS: "3600000",
+      }),
+    );
+    expect([config.phoneRateMax, config.phoneRateWindowMs, config.phoneBodyMaxBytes]).toEqual([
+      100_000, 3_600_000, 65_536,
+    ]);
+  });
+
+  it("regra cruzada: o prazo do verificador é MENOR que o TTL do desafio, e o de leitura não o passa", () => {
+    const base = { TRELLIS_CHALLENGE_TTL_MS: "30000" };
+    expect(loadConfig(validEnv({ ...base, TRELLIS_VERIFY_TIMEOUT_MS: "29999" })).verifyTimeoutMs).toBe(29_999);
+    expect(loadConfig(validEnv({ ...base, TRELLIS_READ_TIMEOUT_MS: "30000" })).readTimeoutMs).toBe(30_000);
+    expect(
+      naoLancaram([
+        ["verify == TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30000" }],
+        ["verify > TTL", { ...base, TRELLIS_VERIFY_TIMEOUT_MS: "30001" }],
+        ["read > TTL", { ...base, TRELLIS_READ_TIMEOUT_MS: "30001" }],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("a mensagem de erro cita só o nome da variável", () => {
+    const mensagens: string[] = [];
+    for (const [chave] of LIMITES) {
+      try {
+        loadConfig(validEnv({ [chave]: "valor-secreto-xyz" }));
+      } catch (erro) {
+        mensagens.push(String((erro as Error).message));
+      }
+    }
+    expect(mensagens).toHaveLength(LIMITES.length); // premissa: todas lançaram
+    expect(mensagens.filter((m) => m.includes("valor-secreto-xyz"))).toEqual([]);
+    expect(mensagens.map((m) => m.split(":")[0])).toEqual(LIMITES.map(([chave]) => chave));
+  });
+});

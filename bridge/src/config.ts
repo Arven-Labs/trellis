@@ -20,6 +20,11 @@ export interface BridgeConfig {
   sessionTtlSeconds: number;
   interactionTtlSeconds: number;
   behindProxy: boolean;
+  phoneRateMax: number;
+  phoneRateWindowMs: number;
+  phoneBodyMaxBytes: number;
+  verifyTimeoutMs: number;
+  readTimeoutMs: number;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -193,6 +198,12 @@ export function loadConfig(env: Env): BridgeConfig {
     sessionTtlSeconds: integer(env, "TRELLIS_SESSION_TTL_S", MAX_SESSION_TTL_S),
     interactionTtlSeconds: integer(env, "TRELLIS_INTERACTION_TTL_S", MAX_SESSION_TTL_S),
     behindProxy: parseBoolean(env, "TRELLIS_BEHIND_PROXY"),
+    // ESQUELETO: lê as 5 variáveis novas só depois dos testes.
+    phoneRateMax: 0,
+    phoneRateWindowMs: 0,
+    phoneBodyMaxBytes: 0,
+    verifyTimeoutMs: 0,
+    readTimeoutMs: 0,
   };
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
   // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem

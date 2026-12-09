@@ -47,6 +47,11 @@ export class ApprovalBoard {
     return approval.identityId;
   }
 
+  // ESQUELETO: devolve sempre false até os testes existirem.
+  has(_uid: string): boolean {
+    return false;
+  }
+
   private purgeExpired(): void {
     const now = this.now();
     for (const [uid, approval] of this.approvals) {
