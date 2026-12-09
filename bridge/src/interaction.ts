@@ -106,8 +106,8 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
     async finish(req, res, urlUid) {
       try {
         const details = await provider.interactionDetails(req, res);
-        if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res, urlUid);
         const identityId = board.consume(details.uid);
+        if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res, urlUid);
         if (identityId === undefined) return deny(res, urlUid);
         const accountId = identityId.toString();
         if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
