@@ -9,6 +9,7 @@ import {
   finalizar,
   nonceDe,
   pedir,
+  retomar,
   subirPonte,
   verTelaEAprovar,
 } from "./bridge-helpers.js";
@@ -26,7 +27,9 @@ async function recusa(res: Response, voltaPara?: string): Promise<string> {
     if (corpo.trim() !== DENIED_BODY) problemas.push(`corpo ${corpo.slice(0, 80)}`);
   } else {
     if (!corpo.includes(DENIED_BODY)) problemas.push(`sem o texto: ${corpo.slice(0, 80)}`);
-    if (!corpo.includes(`<a href="/interaction/${voltaPara}">`)) problemas.push("sem o link de volta");
+    if (!corpo.includes(`<a href="/interaction/${voltaPara}">Voltar ao login</a>`)) {
+      problemas.push("sem o link de volta");
+    }
     if (res.headers.get("content-type")?.startsWith("text/html") !== true) problemas.push("não é html");
   }
   if (res.headers.get("location") !== null) problemas.push("tem Location");
@@ -281,6 +284,38 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     }
     expect(achados).toEqual([]);
     expect(await aprovar(p.base, "nonce-inexistente")).toBe(400); // /phone é nosso: uniforme, sem 404
+  });
+});
+
+describe("o link de volta da recusa do finish: o que a pessoa encontra ao clicar", () => {
+  it("aprovação expirada: o link leva à tela do QR, com desafio novo (a saída funciona)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const nonce = await verTelaEAprovar(p.base, jar, uid);
+    p.clock.advance(TTL + 1);
+    const recusado = await finalizar(p.base, jar, uid);
+    expect(await recusa(recusado, uid)).toBe("");
+    const tela = await pedir(jar, `${p.base}/interaction/${uid}`); // o que o link abre
+    const html = await tela.text();
+    expect(tela.status).toBe(200);
+    expect(html).not.toContain("<form");
+    expect(nonceDe(html)).not.toBe("");
+    expect(nonceDe(html)).not.toBe(nonce);
+  });
+
+  it("LIMITE: depois da retomada (login já concluído), o 2º POST traz o link, mas o link leva à recusa em texto puro", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    await verTelaEAprovar(p.base, jar, uid);
+    const fim = await finalizar(p.base, jar, uid);
+    const r = await retomar(p.base, jar, fim.headers.get("location") ?? "");
+    expect(r.code).toBeDefined(); // premissa: o 1º login terminou e o provedor destruiu a interação
+    expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
+    // O link não tem para onde levar: a interação não existe mais. O texto do PR e do ADR 0006
+    // diz isso; quem chega aqui reinicia o login pelo botão do Forgejo.
+    expect(await recusa(await pedir(jar, `${p.base}/interaction/${uid}`))).toBe("");
   });
 });
 

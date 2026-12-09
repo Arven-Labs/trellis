@@ -100,7 +100,9 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
     },
 
     // A aprovação é consumida (uso único) ANTES de qualquer outra checagem do que ela
-    // autoriza: qualquer falha depois disto a deixa gasta e o login recomeça pelo QR.
+    // autoriza: qualquer falha depois disto a deixa gasta. A recusa traz o link de volta
+    // ao login; enquanto a interação do provedor existir, a tela volta ao QR. Depois da
+    // retomada ela não existe mais e o link só leva à recusa em texto puro.
     async finish(req, res, urlUid) {
       try {
         const details = await provider.interactionDetails(req, res);

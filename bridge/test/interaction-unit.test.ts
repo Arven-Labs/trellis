@@ -99,6 +99,17 @@ describe("createInteractionHandlers com provedor falso", () => {
     expect(chamadas).toEqual({ saves: 0, finished: 0 });
   });
 
+  it("uid fora do formato (não passa pelo roteador) nega em texto puro: nada do uid vai para o HTML", async () => {
+    const { handlers } = montar(LOGIN);
+    const { res, estado } = falsaResposta();
+    await handlers.finish(req, res, 'x"><script>alert(1)</script>');
+    expect(estado.statusCode).toBe(400);
+    expect(estado.headers["content-type"]).toMatch(/^text\/plain/);
+    expect(estado.corpo).not.toContain("<a");
+    expect(estado.corpo).not.toContain("<script");
+  });
+
+  // A tela NÃO ganhou o link de volta (a recusa dela segue em texto puro): não uniformizar.
   it("prompt que não é `login` nega também na tela, sem emitir desafio", async () => {
     const { handlers } = montar({ ...LOGIN, prompt: { name: "consent" } });
     const { res, estado } = falsaResposta();
