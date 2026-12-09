@@ -36,7 +36,7 @@ export function validEnv(overrides: Env = {}): Env {
     TRELLIS_PHONE_RATE_WINDOW_MS: "60000",
     TRELLIS_PHONE_BODY_MAX_BYTES: "8192",
     TRELLIS_VERIFY_TIMEOUT_MS: "10000",
-    TRELLIS_READ_TIMEOUT_MS: "10000",
+    TRELLIS_READ_TIMEOUT_MS: "12000", // distinto do verify: uma troca entre os dois não passa
     ...overrides,
   };
 }

@@ -37,7 +37,7 @@ describe("loadConfig: limites do endpoint do celular", () => {
       corpo: config.phoneBodyMaxBytes,
       verify: config.verifyTimeoutMs,
       leitura: config.readTimeoutMs,
-    }).toEqual({ rate: 30, janela: 60_000, corpo: 8_192, verify: 10_000, leitura: 10_000 });
+    }).toEqual({ rate: 30, janela: 60_000, corpo: 8_192, verify: 10_000, leitura: 12_000 });
   });
 
   it("cada variável é obrigatória e recusa NaN, zero, negativo, decimal, formato torto e acima do teto", () => {
