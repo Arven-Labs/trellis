@@ -55,7 +55,7 @@ function deny(res: ServerResponse, backToUid?: string): void {
 // Sem `form-action`: o Chrome o aplica também aos redirecionamentos depois do POST, e o
 // `finish` termina em 303 para o `redirect_uri` do cliente (outro site). Sem script
 // e com `default-src 'none'`, a página só carrega o que está escrita aqui.
-const CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+const CSP = "default-src 'none'; frame-ancestors 'none'";
 
 function page(res: ServerResponse, body: string, refresh: boolean): void {
   const meta = refresh ? `<meta http-equiv="refresh" content="${REFRESH_SECONDS}">` : "";
