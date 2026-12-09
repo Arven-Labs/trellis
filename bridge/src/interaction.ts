@@ -81,7 +81,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         const details = await provider.interactionDetails(req, res);
         if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res);
         const uid = details.uid;
-        if (board.has(uid)) {
+        if (board.consume(uid) !== undefined) {
           return page(
             res,
             `<form method="post" action="/interaction/${uid}/finish"><button type="submit">Continuar</button></form>`,
