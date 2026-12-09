@@ -110,13 +110,13 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         const identityId = board.consume(details.uid);
         if (identityId === undefined) return deny(res, urlUid);
         const accountId = identityId.toString();
-        if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
         const requested = String(details.params["scope"] ?? "").split(" ");
         const scope = ALLOWED_SCOPES.filter((s) => requested.includes(s));
         if (!scope.includes("openid")) return deny(res, urlUid);
         const grant = new provider.Grant({ accountId, clientId: config.clientId });
         grant.addOIDCScope(scope.join(" "));
         const grantId = await grant.save();
+        if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
         // Login e consent no mesmo resultado: sem o `consent`, o provedor abriria uma
         // 2ª interação. Sem mesclar com resultado anterior.
         await provider.interactionFinished(
