@@ -149,6 +149,17 @@ Entregue no PR #110 (`bridge/src/rate-limit.ts`, `phone-endpoint.ts`, `phone-pos
 - **Teto uint256**: só a carga da allowlist recusa entrada acima de 2^256-1; `accountClaims` não ganha teto próprio (a allowlist já nega o que não cabe).
 - **Não medido**: `node:http` no Node 22 (o revisor mediu no 26), `requestTimeout`/`maxConnections` (2b-2), os valores reais de corpo (8 KiB) e taxa (30/min), que são palpite.
 
+## Fatia 2b-2a (limites no config, relógio, `peek`/`has`, policy do QR): limites (2026-12-09)
+
+Entregue no PR #129 (`bridge/src/config.ts`, `clock.ts`, `limits.ts`, `challenge-store.ts`, `approval-board.ts`, `provider.ts`). **A ponte ainda não roda**: falta o servidor, as rotas de interação e o `Grant` (2b-2b).
+
+- **Cinco variáveis obrigatórias, sem padrão**: `TRELLIS_PHONE_RATE_MAX`, `TRELLIS_PHONE_RATE_WINDOW_MS`, `TRELLIS_PHONE_BODY_MAX_BYTES` (teto 65.536), `TRELLIS_VERIFY_TIMEOUT_MS` e `TRELLIS_READ_TIMEOUT_MS` (tetos próprios de 60 s, também aplicados em `createPhoneHandler` e `handlePhonePost`). **Sem piso**: `BODY_MAX_BYTES=1` ou `VERIFY_TIMEOUT_MS=1` sobem e negam todo login (o corpo válido tem ~426 bytes). Decisão do dono pendente. Taxa 100.000 com janela de 1 ms equivale a "sem limite" e não é recusada.
+- **Regras cruzadas**: `verifyTimeoutMs < challengeTtlMs` e `readTimeoutMs <= challengeTtlMs`. **Elas não impedem aprovar depois do vencimento**: o `take` confere a expiração antes do `await` do verificador e nada reconfere depois, então a janela efetiva é TTL + `verifyTimeoutMs` (achado 2 do auditor). Quem escreve o valor é o operador; o SDK também só confere `issuedAt` antes do RPC.
+- **Relógio monotônico** (`performance.now()`), ainda **não ligado** a limitador, store e board (a fiação é da 2b-2b). No Linux ele não conta o tempo de suspensão (conhecimento geral, não verificado no Node): numa VM pausada os TTLs esticam.
+- **`peek` devolve cópia; `has` não gasta**. Ambos só são seguros se o `uid` vier do cookie da interação (`interactionDetails`), nunca da URL: **a 2b-2b tem de provar isso**, porque `peek` revela o nonce do QR e `has` o estado da aprovação.
+- **Policy `always_qr`** (`!ctx.oidc.result?.login`, mesma veracidade do `resume`): provada só como função e pela configuração montada (`buildProviderConfiguration`), **não por HTTP com sessão real**. Lido no tarball, não executado: o `resume` define `result` a partir da interação gravada no servidor. **Laço login→consent**: se o `finish` da 2b-2b perder `result.login` (por exemplo com `mergeWithLastSubmission: false` na 2ª interação), `always_qr` pede o QR de novo e o ciclo não termina; a 2b-2b precisa de teste ponta a ponta `/auth` → login → consent → `code`. `login: {}` truthy passa a policy como no `resume`: o `finish` só pode gravar `login` com `accountId` real. Troca de conta com sessão viva (`end_session_confirm` com `rpInitiatedLogout` desligado): **lido, não medido**.
+- **Se uma versão futura do `oidc-provider` renomear o prompt `login`**, o `?.` não adiciona a checagem em silêncio; o teste de ordem das razões contra `interactionPolicy.base()` o pega no CI.
+
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.

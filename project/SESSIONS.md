@@ -2,6 +2,16 @@
 
 Mais recente no topo.
 
+### 2026-12-09 — Sessão 7 (fatia 2b-2a da ponte: limites no config, relógio, peek/has, policy do QR)
+
+- **Pedido**: "sim" ao plano da 2b-2 (plan mode, aprovado), dividida em **2b-2a** (esta, PR #129) e **2b-2b** (servidor, rotas, `Grant`, fluxo ponta a ponta). Decisões do dono: recarga automática sem JS; limites como variáveis obrigatórias sem padrão.
+- **Entregue** (`bridge/src`): `config.ts` (5 variáveis, tetos, regras cruzadas), `limits.ts` (`MAX_BODY_BYTES_LIMIT`, `MAX_PHONE_TIMEOUT_MS`), `clock.ts`, `ChallengeStore.peek`, `ApprovalBoard.has`, `provider.ts` (`always_qr`). Tetos de prazo valem também em `createPhoneHandler` e `handlePhonePost`.
+- **Testes primeiro**: rodada vermelha por nome, 21 de 24 caíram por asserção (`c9f5018`, run `48195453186`); passaram de primeira, listados à parte: "`has` de uid desconhecido", "`has` depois de consumida" e "relógio finito e nunca decrescente" (controles que o esqueleto também cumpre).
+- **Auditoria (`security-auditor`, `93a4f2d`, só leitura)**: 0 críticos. Aplicados com testes antes (`5fc47a5`: 3 de 3 caíram): login falsy (`!result?.login`), `peek` devolve cópia, tetos de prazo de 60 s. Comentário da janela efetiva TTL + verify. Para a 2b-2b: laço login→consent, `uid` só do cookie.
+- **Revisão adversarial (`a5ba4c0`, só leitura)**: 0 críticos, 3 importantes: teste da policy fraco (agora `toEqual` contra `interactionPolicy.base()`), `error` do `Check` sem asserção, teto de 60 s só no `loadConfig` (movido para `limits.ts`, `45caa2a`: 2 de 2 caíram). Reforço de `validEnv` com `verify` e `read` distintos (`5a8192c`). Piso nos limites **não** aplicado (decisão do dono).
+- **Mutações (base `5a8192c`, 14, #130 a #143, todas fechadas, 0 sobreviventes)**: M1 `peek` sem cópia → `devolve uma CÓPIA`; M2 e M3 → `peek … TTL exato`; M4 → `has … TTL exato`; M5 → `has … TTL exato` e `leitura de uma aprovação expirada…`; M6 → `result.login vazio…`; M7 → 3 testes da policy; M8 → 4; M9 e M10 → `regra cruzada…`; M11 → `lê as cinco variáveis…` e `regra cruzada…`; M12 → só `createPhoneHandler … teto exato` (previ também o teste do config, errado: o config usa a própria constante); M13 → `não depende de Date.now…` e `não segue o relógio de parede…`; M14 (provider sem `always_qr`) → 7 testes da policy (previ que **sobreviveria**, errado: os testes montam `buildProviderConfiguration`). Não provado: que `createProvider` usa essa configuração e a policy por HTTP com sessão real (2b-2b). Lido por leitura dos nomes do `ci-falhas.sh`; mutações por `pull_request`, sem sobreviventes a confirmar.
+- **Não medido**: policy com sessão viva (303 para `/interaction/<uid>`), laço login→consent, troca de conta, `performance.now()` em suspensão, valores reais de taxa e corpo (palpite).
+
 ### 2026-12-08 — Sessão 6 (fatia 2b-1 da ponte: taxa, prazo do verificador, endpoint do celular)
 
 - **Pedido**: "2b". A 2b foi dividida em **2b-1** (esta, PR #110) e **2b-2** (servidor, interação, policy). Plano em plan mode, aprovado. Decisões do dono: QR e desafio injetados, sem dependência nova; limite de taxa global, janela fixa; corpo de 8 KiB e 30 POSTs/min são **palpite meu, não medido** (o teto de código é 64 KiB; os valores reais vão na fiação da 2b-2).
