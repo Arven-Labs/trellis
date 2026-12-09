@@ -64,7 +64,6 @@ function page(res: ServerResponse, body: string, refresh: boolean): void {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Content-Security-Policy", CSP);
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", "no-referrer");
   res.end(
     `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Entrar com TruthID</title>${meta}</head><body><main>${body}</main></body></html>`,
   );
