@@ -42,10 +42,13 @@ describe("loadConfig: limites do endpoint do celular", () => {
 
   it("cada variável é obrigatória e recusa NaN, zero, negativo, decimal, formato torto e acima do teto", () => {
     const casos: Array<[string, Env]> = [];
+    // TTL do desafio no máximo: sem isso a regra cruzada (verify/read vs TTL de 30 s)
+    // recusaria "60001" por outro motivo, e o teto próprio dos prazos ficaria sem prova.
+    const TTL_MAX = { TRELLIS_CHALLENGE_TTL_MS: "3600000" };
     for (const [chave, teto] of LIMITES) {
-      casos.push([`${chave} ausente`, { [chave]: undefined }]);
+      casos.push([`${chave} ausente`, { ...TTL_MAX, [chave]: undefined }]);
       for (const ruim of ["NaN", "0", "-1", "1.5", "abc", "", `${teto + 1}`, "Infinity", "1e3", "0x10", " 5", "05", "+5"]) {
-        casos.push([`${chave}=${ruim}`, { [chave]: ruim }]);
+        casos.push([`${chave}=${ruim}`, { ...TTL_MAX, [chave]: ruim }]);
       }
     }
     expect(naoLancaram(casos)).toEqual([]);
