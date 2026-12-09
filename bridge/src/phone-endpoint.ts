@@ -45,7 +45,7 @@ function readBody(req: IncomingMessage, max: number, timeoutMs: number): Promise
     if (Number.isFinite(declared) && declared > max) return resolve(undefined);
     const chunks: Buffer[] = [];
     let size = 0;
-    const timer = setTimeout(() => finish(undefined), timeoutMs);
+    let timer = setTimeout(() => finish(undefined), timeoutMs);
     const finish = (value: string | undefined): void => {
       clearTimeout(timer);
       req.removeAllListeners("data");
@@ -53,6 +53,8 @@ function readBody(req: IncomingMessage, max: number, timeoutMs: number): Promise
     };
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(undefined), timeoutMs);
       if (size > max) {
         chunks.length = 0;
         finish(undefined);
