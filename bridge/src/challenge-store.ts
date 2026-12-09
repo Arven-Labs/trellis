@@ -76,7 +76,7 @@ export class ChallengeStore {
     const entry = this.byNonce.get(nonce);
     if (entry === undefined || this.now() > entry.expiresAt) return undefined;
     // Cópia: quem recebe (a tela de login) não altera o desafio que o `take` entrega.
-    return { ...entry.challenge };
+    return entry.challenge;
   }
 
   private purgeExpired(): void {
