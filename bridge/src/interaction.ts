@@ -122,7 +122,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         await provider.interactionFinished(
           req,
           res,
-          { login: { accountId }, consent: { grantId } },
+          { login: { accountId }, ...(grantId === "" ? { consent: { grantId } } : {}) },
           { mergeWithLastSubmission: false },
         );
       } catch {
