@@ -2,7 +2,7 @@ import type { Allowlist } from "./allowlist.js";
 import type { ApprovalBoard } from "./approval-board.js";
 import type { ChallengeStore } from "./challenge-store.js";
 import { MAX_TTL_MS, isPositiveSafeInteger } from "./limits.js";
-import type { PhoneResponse, Verifier } from "./types.js";
+import type { PhoneResponse, VerifyResult, Verifier } from "./types.js";
 
 export interface PhonePostDeps {
   store: ChallengeStore;
@@ -10,6 +10,8 @@ export interface PhonePostDeps {
   allowlist: Allowlist;
   board: ApprovalBoard;
   ttlMs: number;
+  // Prazo do `verifier.verify` (RPC). Estourou: nega; o nonce já foi gasto.
+  verifyTimeoutMs: number;
 }
 
 // Resposta uniforme: não distingue os motivos de recusa.
@@ -45,6 +47,27 @@ function parseBody(body: unknown): PhoneResponse | undefined {
   return response;
 }
 
+// Corrida contra o prazo. O timer é sempre limpo; uma rejeição tardia do verificador
+// é engolida aqui (a chamada já foi negada, e não deve virar rejeição sem dono).
+async function verifyWithTimeout(
+  deps: PhonePostDeps,
+  params: Parameters<Verifier["verify"]>[0],
+): Promise<VerifyResult | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    // `verify` pode lançar de forma síncrona: a chamada fica DENTRO do `try`,
+    // para o `finally` limpar o timer em todo caminho.
+    const verifying = deps.verifier.verify(params);
+    verifying.catch(() => {});
+    const expired = new Promise<undefined>((ok) => {
+      timer = setTimeout(() => ok(undefined), deps.verifyTimeoutMs);
+    });
+    return await Promise.race([verifying, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handlePhonePost(
   body: unknown,
   deps: PhonePostDeps,
@@ -52,6 +75,7 @@ export async function handlePhonePost(
   try {
     // Sem TTL válido o SDK não aplicaria a janela de 30 s (`> NaN` é sempre false).
     if (!isPositiveSafeInteger(deps.ttlMs, MAX_TTL_MS)) return DENY;
+    if (!isPositiveSafeInteger(deps.verifyTimeoutMs, MAX_TTL_MS)) return DENY;
     const response = parseBody(body);
     if (response === undefined) return DENY;
 
@@ -60,11 +84,12 @@ export async function handlePhonePost(
     const taken = deps.store.take(response.nonce);
     if (taken === undefined) return DENY;
 
-    const result = await deps.verifier.verify({
+    const result = await verifyWithTimeout(deps, {
       challenge: taken.challenge,
       response,
       ttlMs: deps.ttlMs,
     });
+    if (result === undefined) return DENY;
     if (result.valid !== true || typeof result.identityId !== "bigint") return DENY;
     if (!deps.allowlist.has(result.identityId)) return DENY;
     return deps.board.approve(taken.uid, result.identityId) ? { ok: true } : DENY;

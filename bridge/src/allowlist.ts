@@ -1,4 +1,6 @@
-const CANONICAL_DECIMAL = /^[1-9][0-9]*$/;
+// Até 78 dígitos (2^256-1 tem 78), e o valor é conferido abaixo: o identityId é uint256.
+const CANONICAL_DECIMAL = /^[1-9][0-9]{0,77}$/;
+const MAX_UINT256 = 2n ** 256n - 1n;
 
 export class Allowlist {
   private constructor(private readonly ids: ReadonlySet<bigint>) {}
@@ -13,7 +15,9 @@ export class Allowlist {
       if (typeof entry !== "string" || !CANONICAL_DECIMAL.test(entry)) {
         throw new Error("allowlist: entrada fora do decimal canônico");
       }
-      ids.add(BigInt(entry));
+      const id = BigInt(entry);
+      if (id > MAX_UINT256) throw new Error("allowlist: entrada acima de uint256");
+      ids.add(id);
     }
     return new Allowlist(ids);
   }
