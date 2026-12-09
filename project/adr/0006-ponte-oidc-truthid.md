@@ -202,7 +202,7 @@ Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **C
 | S5 controle negativo (9999, fora da lista) | `/phone` 400, `finish` 400 sem `Location`, **nenhuma conta criada**; a negação é da ponte, o verificador falso aprovou |
 | S6 8011 com a sessão da ponte viva (8010) | o provedor devolveu o formulário de `/session/end/confirm`, o driver o enviou (o que o navegador faria), terminou no callback e a sessão do Forgejo é `tid-8011` |
 
-**Não medido (continua aberto):** ~~`SameSite`, `Path` e CSP `form-action` num navegador real~~ (medidos na 3b-2, abaixo; `Path` não foi isolado); o S6 num navegador (o formulário `formPost` de `/session/end/confirm`); o relay C1; o TruthID real; ~~se o logout sem CSRF (S4) vale também num navegador~~ (medido abaixo, com ressalva); ~~e se um refresh token sai com `offline_access` (S3)~~ (já era medido: ver a linha S3).
+**Não medido (continua aberto):** ~~`SameSite`, `Path` e CSP `form-action` num navegador real~~ (medidos na 3b-2, abaixo; ~~`Path` não foi isolado~~ medido na 3b-4); o S6 num navegador (o formulário `formPost` de `/session/end/confirm`); o relay C1; o TruthID real; ~~se o logout sem CSRF (S4) vale também num navegador~~ (medido abaixo, com ressalva); ~~e se um refresh token sai com `offline_access` (S3)~~ (já era medido: ver a linha S3).
 
 ## Fatia 3b-2: a mesma ponte num Chrome real, medido (2026-12-09)
 
@@ -216,7 +216,7 @@ Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **C
 | N4 logout | o `POST /user/logout` **sem token** (não há cookie com `csrf` no nome; enviado com os cookies do navegador pelo contexto de requisições) deu 200 e **a sessão do Forgejo acabou** (`/user/settings` deixou de dar 200). **Ressalva:** não é um ataque cross-site (a requisição saiu do contexto do Playwright, não de outra página); se uma página de outro site conseguiria provocá-lo depende do `SameSite` do cookie de sessão do Forgejo, ~~que **não medi**~~ (medido na 3b-3, abaixo). ~~**Não medido:** o clique no controle de logout da página e o novo login depois do logout no Chrome~~ (medidos na 3b-3; o relogin deu `page.goto` timeout de 30 s nesta rodada, causa não diagnosticada, e não se repetiu na 3b-3) |
 | N5 9999 (fora da lista), controle negativo | `/phone` 400, nenhum botão "Continuar" (0), `finish` com o cookie do navegador 400 sem `Location`, nenhuma conta nasce |
 
-**Limites:** um só navegador e versão; navegador sem extensão, headless; `localhost` e `127.0.0.1` como "sites diferentes" (o `url()` só aceita http nesses dois), o que não reproduz um domínio público sob HTTPS; o item `Path` do cookie não foi isolado.
+**Limites:** um só navegador e versão; navegador sem extensão, headless; `localhost` e `127.0.0.1` como "sites diferentes" (o `url()` só aceita http nesses dois), o que não reproduz um domínio público sob HTTPS; ~~o item `Path` do cookie não foi isolado~~ (medido na 3b-4).
 
 ## Fatia 3b-3: o logout no Chrome real, medido (2026-12-09)
 
@@ -231,6 +231,18 @@ Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **C
 | L4 novo login depois do logout | **fechou no Chrome**, duas vezes (depois do POST e depois do controle da página): a tela do QR apareceu com um nonce (apesar de a sessão da ponte estar viva: `always_qr`), `/phone` 200, "Continuar", de volta ao Forgejo como `tid-8010`. O timeout de 30 s da 3b-2 **não se repetiu**; passei a esperar `domcontentloaded` e a rotular cada passo. A causa do timeout antigo não foi diagnosticada (hipótese não provada: a página do Forgejo manteve conexão aberta, como o `sharedworker` com `ERR_ABORTED` visto na 3b-2) |
 
 **Limites:** a proteção medida é a do `SameSite=Lax` do cookie de sessão, e só em HTTP local entre `localhost` e `127.0.0.1`; sob HTTPS e domínio real o resultado deve ser igual para `Lax`, mas **não medi**. Se um dia o Forgejo (ou um proxy) marcar o cookie `SameSite=None`, o POST de outra página encerraria a sessão (o endpoint aceita POST sem token). É propriedade do Forgejo, não da ponte; entra como pré-condição da P-08.
+
+## Fatia 3b-4: o `Path` dos cookies da ponte num Chrome real, medido (2026-12-09)
+
+**Condição do ambiente (vale para toda linha):** **sem Forgejo** (o cliente OIDC é o driver, `redirect_uri` `http://127.0.0.1:4002/cb`); Chrome estável do runner **158.0.8127.88**, headless, `playwright-core` 1.65.2 (só na branch descartável); ponte em `http://127.0.0.1:4000`, HTTP local sem proxy (cookies sem `Secure`); verificador e QR FALSOS. **Não mede** HTTPS, o TruthID, o relay C1, Firefox nem Safari. PR de medição #176 (fechado), run `48318475468` (head `7f0d683`); a 1ª rodada (`48316285901`, head `8c73507`) é **inválida por defeito do roteiro**: `ctx.cookies(url)` filtra também pelo `Path` da URL e escondeu os cookies de `/interaction/<uid>` (0 cookies), então só a 2ª vale. Código em `project/pesquisa/medicao/`.
+
+| Cenário | Medido |
+|---|---|
+| P1 atributos | `_interaction` (+ `.sig`): `Path=/interaction/<uid>`; `_interaction_resume` (+ `.sig`): `Path=/auth/<uid>`; `_session` (+ `.sig`) `Path=/` (só depois do login). Todos `SameSite=Lax`, `HttpOnly`, sem `Secure`. Depois do callback o `_interaction` **continuou no jar** (o `_interaction_resume` saiu); não medi se ele expira |
+| P2 duas interações, duas abas, mesmo contexto, nas duas ordens | os **dois** `_interaction` coexistiram (8 cookies com as duas abertas, `Path` diferentes). O `sub` de cada aba foi o da própria: A então B (`8010`, `8011`) e B então A (`8011`, `8010`). Isto é o que o jar do `fetch` dos testes não prova (ele sobrescreve) |
+| P3 cabeçalho `cookie` enviado pelo Chrome | em `/interaction/<B>` foi o valor de B e **não** o de A; em `/interaction/<A>` o de A e não o de B (controles positivos verdadeiros); em `/.well-known/openid-configuration` **nenhum** `_interaction`. Lido por `request.allHeaders()`, sem mexer em `bridge/src` |
+
+**Limites:** um Chrome, HTTP local; o `Path` é o do `oidc-provider` 9.16.1 na configuração da ponte e **não** é fronteira de segurança (o cookie é `HttpOnly` e a defesa é o `uid` só do cookie, a allowlist e o nonce de uso único); o que a medição prova é que o caso "dois logins ao mesmo tempo no mesmo navegador" não cruza identidades e que a frase "o cookie tem esse `path`" (linha do laço navegador↔ponte) vale no navegador. Não medi cookies de dois **sites** diferentes entre si nem o `Path` sob proxy reverso com prefixo.
 
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.

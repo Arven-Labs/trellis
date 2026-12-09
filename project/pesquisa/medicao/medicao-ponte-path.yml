@@ -1,0 +1,72 @@
+name: medicao-ponte-path
+
+# MEDICAO DESCARTAVEL (trellis, P-06, fatia 3b-4): NAO MESCLAR. Vive so na branch mut/medicao-ponte-path.
+# Pergunta: num Chrome REAL, o `Path` dos cookies da ponte (`_interaction`, `_interaction_resume`, `_session`)
+# faz o que o codigo assume? Duas interacoes em duas abas do mesmo navegador coexistem sem cruzar identidades?
+# O cabecalho `cookie` que o Chrome envia leva so o cookie do proprio caminho?
+# CONDICAO DO AMBIENTE (vale para toda conclusao): SEM Forgejo (o cliente OIDC e o driver, redirect_uri
+# http://127.0.0.1:4002/cb); Chrome estavel do runner (versao impressa no log) dirigido por playwright-core;
+# ponte em http://127.0.0.1:4000, HTTP local sem proxy (cookies sem `Secure`), verificador FALSO e QR falso.
+# Nao mede o TruthID, o relay C1, HTTPS, Firefox nem Safari. Valores de cookie mascarados no log.
+# O passo de cenarios tem continue-on-error: a prova e o texto do log, nao a cor.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: "0 ambiente: Chrome do runner e build"
+        timeout-minutes: 6
+        run: |
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          node --version
+          which google-chrome || { echo "SEM google-chrome NO RUNNER: parar e voltar ao dono"; exit 1; }
+          google-chrome --version
+          SEC=$(openssl rand -hex 32)
+          echo "::add-mask::$SEC"
+          echo "BRIDGE_CLIENT_SECRET=$SEC" >> "$GITHUB_ENV"
+          cd bridge
+          npm ci --ignore-scripts
+          npx tsc -p ci/tsconfig.json
+          ls dist/ci
+
+      - name: "1 ponte no ar"
+        timeout-minutes: 3
+        run: |
+          cd bridge
+          BRIDGE_HOST=127.0.0.1 BRIDGE_PORT=4000 BRIDGE_REDIRECT_URI=http://127.0.0.1:4002/cb \
+            nohup node dist/ci/forgejo-e2e.js > "$RUNNER_TEMP/bridge.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:4000/.well-known/openid-configuration" && break; sleep 1; done
+          curl -sS "http://127.0.0.1:4000/.well-known/openid-configuration" | jq -c '{issuer,authorization_endpoint}'
+          cat "$RUNNER_TEMP/bridge.log"
+
+      - name: "2 cenarios no Chrome (P1 a P3)"
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          cd bridge
+          node dist/ci/ponte-path.js 2>&1 | tee "$RUNNER_TEMP/path.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: "3 log da ponte (ler ANTES dos resultados)"
+        if: always()
+        run: |
+          echo "--- log da ponte"; tail -20 "$RUNNER_TEMP/bridge.log"
