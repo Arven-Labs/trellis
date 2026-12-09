@@ -230,7 +230,7 @@ export function loadConfig(env: Env): BridgeConfig {
   }
   // O `requestTimeout` do Node abrange a requisição inteira, cabeçalhos incluídos; e o
   // corpo do celular é lido dentro dele (um `readTimeoutMs` maior seria cortado antes).
-  if (config.httpHeadersTimeoutMs > config.httpRequestTimeoutMs) {
+  if (config.httpHeadersTimeoutMs >= config.httpRequestTimeoutMs) {
     throw new Error(
       "TRELLIS_HTTP_HEADERS_TIMEOUT_MS: não pode passar de TRELLIS_HTTP_REQUEST_TIMEOUT_MS",
     );
