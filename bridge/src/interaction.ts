@@ -28,14 +28,27 @@ export interface InteractionHandlers {
 // Corpo único para toda recusa: não diz se faltou cookie, o uid não bateu, a aprovação
 // não existe ou a identidade saiu da lista. Nunca leva `Location`. Se a resposta já
 // começou (erro depois do 303 do provedor), só a encerra. Método errado dá 405 no roteador.
-function deny(res: ServerResponse): void {
+// Na recusa do `finish` o corpo traz um link de volta ao login (`/interaction/<uid da URL>`):
+// quem demorou além do TTL da aprovação ou clicou duas vezes tem saída. O uid vem da URL,
+// já limitado pelo roteador, e só entra no HTML se casar com o mesmo formato.
+function deny(res: ServerResponse, backToUid?: string): void {
   if (res.headersSent) {
     res.end();
     return;
   }
   res.statusCode = 400;
-  res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
+  if (backToUid !== undefined && /^[A-Za-z0-9_-]{1,128}$/.test(backToUid)) {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("Content-Security-Policy", CSP);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.end(
+      `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Entrar com TruthID</title></head><body><main><p>${DENIED_TEXT}</p><p><a href="/interaction/${backToUid}">Voltar ao login</a></p></main></body></html>`,
+    );
+    return;
+  }
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
   res.end(`${DENIED_TEXT}\n`);
 }
 
@@ -91,14 +104,14 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
     async finish(req, res, urlUid) {
       try {
         const details = await provider.interactionDetails(req, res);
-        if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res);
+        if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res, urlUid);
         const identityId = board.consume(details.uid);
-        if (identityId === undefined) return deny(res);
+        if (identityId === undefined) return deny(res, urlUid);
         const accountId = identityId.toString();
-        if (accountClaims(config, accountId) === undefined) return deny(res);
+        if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
         const requested = String(details.params["scope"] ?? "").split(" ");
         const scope = ALLOWED_SCOPES.filter((s) => requested.includes(s));
-        if (!scope.includes("openid")) return deny(res);
+        if (!scope.includes("openid")) return deny(res, urlUid);
         const grant = new provider.Grant({ accountId, clientId: config.clientId });
         grant.addOIDCScope(scope.join(" "));
         const grantId = await grant.save();
@@ -111,7 +124,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
           { mergeWithLastSubmission: false },
         );
       } catch {
-        return deny(res);
+        return deny(res, urlUid);
       }
     },
   };
