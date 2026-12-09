@@ -207,8 +207,8 @@ export function loadConfig(env: Env): BridgeConfig {
     phoneRateMax: integer(env, "TRELLIS_PHONE_RATE_MAX", MAX_ENTRIES),
     phoneRateWindowMs: integer(env, "TRELLIS_PHONE_RATE_WINDOW_MS", MAX_TTL_MS),
     phoneBodyMaxBytes: integer(env, "TRELLIS_PHONE_BODY_MAX_BYTES", MAX_BODY_BYTES_LIMIT),
-    verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
-    readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
+    verifyTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
+    readTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
   };
   // O desafio NÃO é reconferido depois do `await` do verificador (o `take` confere a
   // expiração só no início): um POST aceito no último instante do TTL ainda aprova até
