@@ -12,6 +12,7 @@ import { FakeClock, TTL } from "./helpers.js";
 interface Chamadas {
   saves: number;
   finished: number;
+  emitidos: number;
 }
 
 function montar(
@@ -21,7 +22,7 @@ function montar(
   const clock = new FakeClock();
   const board = new ApprovalBoard({ now: () => clock.now(), ttlMs: TTL, maxEntries: 10 });
   const store = new ChallengeStore({ now: () => clock.now(), ttlMs: TTL, maxEntries: 10 });
-  const chamadas: Chamadas = { saves: 0, finished: 0 };
+  const chamadas: Chamadas = { saves: 0, finished: 0, emitidos: 0 };
   class Grant {
     addOIDCScope(): void {}
     async save(): Promise<string> {
@@ -43,6 +44,7 @@ function montar(
     store,
     board,
     issueChallenge: () => {
+      chamadas.emitidos += 1; // conta antes de lançar: o `catch` da tela nega de qualquer jeito
       throw new Error("não deveria emitir");
     },
     renderLogin: () => "",
@@ -96,7 +98,7 @@ describe("createInteractionHandlers com provedor falso", () => {
     expect(estado.corpo).toContain(DENIED_TEXT);
     expect(estado.corpo).toContain('<a href="/interaction/uid-A">');
     expect(board.has("uid-A")).toBe(true);
-    expect(chamadas).toEqual({ saves: 0, finished: 0 });
+    expect(chamadas).toEqual({ saves: 0, finished: 0, emitidos: 0 });
   });
 
   it("uid fora do formato (não passa pelo roteador) nega em texto puro: nada do uid vai para o HTML", async () => {
@@ -111,11 +113,13 @@ describe("createInteractionHandlers com provedor falso", () => {
 
   // A tela NÃO ganhou o link de volta (a recusa dela segue em texto puro): não uniformizar.
   it("prompt que não é `login` nega também na tela, sem emitir desafio", async () => {
-    const { handlers } = montar({ ...LOGIN, prompt: { name: "consent" } });
+    const { handlers, chamadas } = montar({ ...LOGIN, prompt: { name: "consent" } });
     const { res, estado } = falsaResposta();
-    await handlers.screen(req, res, "uid-A"); // `issueChallenge` lançaria se fosse chamado
+    await handlers.screen(req, res, "uid-A");
     expect(estado.statusCode).toBe(400);
     expect(estado.corpo.trim()).toBe(DENIED_TEXT);
+    // Só a contagem prova a checagem: o `issueChallenge` falso lança e o `catch` nega igual.
+    expect(chamadas.emitidos).toBe(0);
   });
 
   it("com tudo certo o caminho feliz chama Grant.save e interactionFinished uma vez", async () => {
@@ -123,7 +127,7 @@ describe("createInteractionHandlers com provedor falso", () => {
     board.approve("uid-A", 8010n);
     const { res } = falsaResposta();
     await handlers.finish(req, res, "uid-A");
-    expect(chamadas).toEqual({ saves: 1, finished: 1 }); // premissa dos testes de recusa acima
+    expect(chamadas).toEqual({ saves: 1, finished: 1, emitidos: 0 }); // premissa dos testes de recusa acima
     expect(board.has("uid-A")).toBe(false);
   });
 
