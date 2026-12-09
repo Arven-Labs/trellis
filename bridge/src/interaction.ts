@@ -109,7 +109,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res, urlUid);
         const identityId = board.consume(details.uid);
         if (identityId === undefined) return deny(res, urlUid);
-        const accountId = identityId.toString();
+        const accountId = Number(identityId).toString();
         if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
         const requested = String(details.params["scope"] ?? "").split(" ");
         const scope = ALLOWED_SCOPES.filter((s) => requested.includes(s));
