@@ -218,7 +218,7 @@ export function loadConfig(env: Env): BridgeConfig {
   if (config.verifyTimeoutMs >= config.challengeTtlMs) {
     throw new Error("TRELLIS_VERIFY_TIMEOUT_MS: precisa ser menor que TRELLIS_CHALLENGE_TTL_MS");
   }
-  if (config.readTimeoutMs > config.challengeTtlMs) {
+  if (config.readTimeoutMs >= config.challengeTtlMs) {
     throw new Error("TRELLIS_READ_TIMEOUT_MS: não pode passar de TRELLIS_CHALLENGE_TTL_MS");
   }
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
