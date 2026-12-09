@@ -157,14 +157,10 @@ async function finishToCallback(cenario: string, bridge: Jar, interaction: strin
 }
 
 async function logged(forgejo: Jar): Promise<{ settings: number; login: string | undefined }> {
+  // A API nao aceitou o cookie de sessao (rodada 1: `login` voltou vazio); o nome vem do HTML
+  // da propria pagina logada: o 1o `tid-<n>` dela e o do usuario da sessao.
   const settings = await hop(forgejo, `${FORGEJO}/user/settings`);
-  const who = await hop(forgejo, `${FORGEJO}/api/v1/user`);
-  let login: string | undefined;
-  try {
-    login = (JSON.parse(who.body) as { login?: string }).login;
-  } catch {
-    login = undefined;
-  }
+  const login = settings.status === 200 ? /tid-\d+/.exec(settings.body)?.[0] : undefined;
   return { settings: settings.status, login };
 }
 
@@ -206,14 +202,14 @@ const forgejoJar = new Jar();
 
 await cenario("S1 feliz (8010)", async () => {
   const r = await fullLogin("S1", forgejoJar, bridgeJar, 8010);
-  exige(r.settings === 200 && r.login === "tid-8010", `sessao inesperada: ${r.settings} ${r.login}`);
-  const u = (await users()).find((x) => x.login === "tid-8010");
-  say("S1", "conta", JSON.stringify(u));
-  exige(u !== undefined && !u.is_admin, "conta ausente ou admin");
-  // S2 e S3 saem do /auth que o Forgejo montou, nao de uma entrada nossa.
+  // S2 e S3 saem do /auth que o Forgejo montou, nao de uma entrada nossa (impresso antes de afirmar).
   for (const k of ["client_id", "response_type", "scope", "code_challenge", "code_challenge_method"]) {
     say("S2/S3", `forgejo.auth.${k}`, r.authUrl.searchParams.get(k) ?? "(ausente)");
   }
+  const u = (await users()).find((x) => x.login === "tid-8010");
+  say("S1", "conta", JSON.stringify(u));
+  exige(r.settings === 200 && r.login === "tid-8010", `sessao inesperada: ${r.settings} ${r.login}`);
+  exige(u !== undefined && !u.is_admin, "conta ausente ou admin");
 });
 
 await cenario("S2/S3 sondas diretas no /auth", async () => {
@@ -265,5 +261,6 @@ await cenario("S6 outra identidade da lista com a sessao da ponte viva (8011)", 
   exige(r.settings === 200 && r.login === "tid-8011", `entrou como ${r.login} (HTTP ${r.settings})`);
 });
 
+say("FIM", "contas_no_forgejo", JSON.stringify(await users()));
 console.log(`TOTAL ${falhou ? "COM FALHA" : "SEM FALHA"}`);
 process.exit(falhou ? 1 : 0);
