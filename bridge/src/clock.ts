@@ -7,5 +7,5 @@ import type { Clock } from "./types.js";
 // não é uma data: só serve para diferenças. O `issuedAt` do desafio que o SDK confere
 // continua sendo hora de parede (outra coisa, fatia 3).
 export function monotonicClock(): Clock {
-  return { now: () => performance.now() };
+  return { now: () => Date.now() };
 }
