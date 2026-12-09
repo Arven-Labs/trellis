@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Jar,
   aprovar,
@@ -72,5 +72,30 @@ describe("createBridge: servidor e roteamento", () => {
     // A janela é medida no relógio injetado: ao passar, volta a responder.
     p.clock.advance(60_000);
     expect(await aprovar(p.base, "nonce-inexistente")).toBe(400);
+  });
+});
+
+describe("createBridge: relógio", () => {
+  it("sem relógio injetado usa o monotônico (performance.now) para os TTLs do store", async () => {
+    // Só o relógio monotônico anda: o de parede (Date.now) segue o real, e o TTL do desafio
+    // é decidido por `performance.now`. Com `Date.now` no lugar, o desafio nunca expiraria.
+    let t = 1_000;
+    const espiao = vi.spyOn(performance, "now").mockImplementation(() => t);
+    try {
+      const p = await subirPonte({ semRelogio: true });
+      const jar = new Jar();
+      const { uid } = await autorizar(p.base, jar);
+      const ler = async () => nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text());
+      const a = await ler();
+      expect(a).not.toBe(""); // premissa: a tela emitiu
+      t += 30_000; // TTL do desafio no validEnv: no instante exato ainda vale
+      expect(await ler()).toBe(a);
+      t += 1;
+      const b = await ler();
+      expect(b).not.toBe("");
+      expect(b).not.toBe(a);
+    } finally {
+      espiao.mockRestore();
+    }
   });
 });

@@ -39,7 +39,14 @@ export interface Ponte extends Bridge {
 }
 
 export async function subirPonte(
-  options: { verify?: VerifyImpl; env?: Record<string, string | undefined> } = {},
+  options: {
+    verify?: VerifyImpl;
+    env?: Record<string, string | undefined>;
+    // Desafio próprio (por exemplo com nonce repetido) no lugar do aleatório.
+    desafio?: (uid: string, base: string) => Challenge;
+    // Sobe sem relógio injetado: vale o monotônico de produção.
+    semRelogio?: boolean;
+  } = {},
 ): Promise<Ponte> {
   const port = await livre();
   const base = `http://127.0.0.1:${port}`;
@@ -47,7 +54,7 @@ export async function subirPonte(
   const clock = new FakeClock();
   const emitidos: string[] = [];
   const bridge = createBridge(config, {
-    clock,
+    ...(options.semRelogio === true ? {} : { clock }),
     verifier: {
       verify: async (params) => {
         const impl = options.verify ?? approves(ID_A);
@@ -60,6 +67,7 @@ export async function subirPonte(
     },
     issueChallenge: (uid): Challenge => {
       emitidos.push(uid);
+      if (options.desafio !== undefined) return options.desafio(uid, base);
       return { type: "challenge", nonce: randomUUID(), issuedAt: Date.now(), origin: base };
     },
     renderLogin: (challenge) => `<p id="nonce">${challenge.nonce}</p>`,
@@ -69,8 +77,10 @@ export async function subirPonte(
   return { ...bridge, base, clock, emitidos };
 }
 
-// Cookie jar mínimo (nome=valor, sem escopo de caminho): suficiente porque a ponte
-// só fala com um host e os caminhos dos cookies do provedor cobrem as rotas usadas.
+// Cookie jar mínimo (nome=valor): NÃO aplica `Path`, `SameSite`, `Secure` nem `Domain`, e
+// reenvia todo cookie sempre. Vale para provar o que o SERVIDOR faz com o cookie; o que um
+// navegador enviaria sob `SameSite=lax` não está medido. Duas interações no mesmo jar se
+// sobrescrevem (`_interaction`): os testes de duas interações simultâneas usam um jar por interação, e só os de sessão viva reaproveitam o jar de propósito.
 export class Jar {
   private readonly cookies = new Map<string, string>();
   absorb(res: Response): void {

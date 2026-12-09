@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ID_A,
   ID_B,
@@ -48,12 +48,17 @@ describe("fluxo ponta a ponta: /auth → QR → celular → finish → code → 
     expect(claims["aud"]).toBe("forgejo");
   });
 
-  it("escopo pedido fora de openid, email e profile não chega ao token", async () => {
+  it("escopo pedido fora de openid, email e profile não chega ao Grant nem ao token", async () => {
     const p = await subirPonte();
     const jar = new Jar();
     const { uid } = await autorizar(p.base, jar, { scope: "openid email offline_access foo" });
     await verTelaEAprovar(p.base, jar, uid);
+    // O provedor também filtra o escopo do token por conta própria: a prova do filtro
+    // DA PONTE é o que ela grava no Grant.
+    const espiao = vi.spyOn(p.provider.Grant.prototype, "addOIDCScope");
     const fim = await finalizar(p.base, jar, uid);
+    expect(espiao.mock.calls).toEqual([["openid email"]]);
+    espiao.mockRestore();
     const r = await retomar(p.base, jar, fim.headers.get("location") ?? "");
     expect(r.code).toBeDefined();
     const token = await trocarPorToken(p.base, r.code ?? "");

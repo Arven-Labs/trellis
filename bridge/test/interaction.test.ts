@@ -42,6 +42,9 @@ describe("GET /interaction/<uid>: a tela do QR", () => {
     // Sem `form-action`: o Chrome o aplica ao redirect do finish para o cliente (outro site).
     expect(csp).not.toContain("form-action");
     expect(csp).not.toContain("script-src");
+    expect(csp).toContain("base-uri 'none'");
+    expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(html).toMatch(/<meta http-equiv="refresh" content="3"/);
     expect(html).not.toMatch(/<script/i);
     expect(nonceDe(html)).toMatch(/^[0-9a-f-]{36}$/);
@@ -108,6 +111,7 @@ describe("GET /interaction/<uid>: a tela do QR", () => {
     const html = await res.text();
     expect(res.status).toBe(200);
     expect(html).toContain(`<form method="post" action="/interaction/${uid}/finish">`);
+    expect(html).toContain('<button type="submit">Continuar</button>');
     expect(html).not.toContain(nonce);
     expect(html).not.toMatch(/<meta http-equiv="refresh"/);
     expect(p.board.has(uid)).toBe(true); // a leitura não gastou a aprovação
@@ -177,7 +181,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     expect(p.board.has(ia.uid)).toBe(true);
     const ok = await finalizar(p.base, b, ib.uid);
     expect(ok.status).toBe(303);
-    expect(ok.headers.get("location")).toContain(`/auth/${ib.uid}`);
+    expect(ok.headers.get("location")).toBe(`${p.base}/auth/${ib.uid}`);
   });
 
   it("a aprovação é de uso único: o 2º finish nega", async () => {
@@ -212,7 +216,13 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     const { uid } = await autorizar(p.base, jar);
     p.board.approve(uid, 424242n); // fora da allowlist (8010 e 9007199254740993)
     expect(p.board.has(uid)).toBe(true); // premissa
-    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+    const espiao = vi.spyOn(p.provider.Grant.prototype, "save");
+    try {
+      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(espiao).not.toHaveBeenCalled(); // a allowlist vem ANTES do Grant
+    } finally {
+      espiao.mockRestore();
+    }
     expect(p.board.has(uid)).toBe(false);
   });
 
@@ -262,5 +272,47 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     }
     expect(achados).toEqual([]);
     expect(await aprovar(p.base, "nonce-inexistente")).toBe(400); // /phone é nosso: uniforme, sem 404
+  });
+});
+
+describe("reforços da revisão da 2b-2b", () => {
+  it("nonce repetido entre dois uids: o store recusa e a tela nega (não mostra o desafio duplicado)", async () => {
+    const fixo = "33333333-3333-4333-8333-333333333333";
+    const p = await subirPonte({
+      desafio: (_uid, base) => ({ type: "challenge", nonce: fixo, issuedAt: Date.now(), origin: base }),
+    });
+    const a = new Jar();
+    const b = new Jar();
+    const ia = await autorizar(p.base, a);
+    const ib = await autorizar(p.base, b);
+    const primeira = await pedir(a, `${p.base}/interaction/${ia.uid}`);
+    expect(nonceDe(await primeira.text())).toBe(fixo); // premissa: o 1º emitiu
+    expect(await recusa(await pedir(b, `${p.base}/interaction/${ib.uid}`))).toBe("");
+    expect(p.emitidos).toEqual([ia.uid, ib.uid]);
+  });
+
+  it("uid de 128 caracteres chega à nossa rota (400 sem cookie); 129 cai no provedor (404)", async () => {
+    const p = await subirPonte();
+    const r128 = await fetch(`${p.base}/interaction/${"a".repeat(128)}`);
+    await r128.text();
+    const r129 = await fetch(`${p.base}/interaction/${"a".repeat(129)}`);
+    await r129.text();
+    expect([r128.status, r129.status]).toEqual([DENIED_STATUS, 404]);
+  });
+
+  it("pedido sem openid chega ao finish e nega (400), com a aprovação gasta e sem Grant", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid, status } = await autorizar(p.base, jar, { scope: "email" });
+    expect(status).toBe(303); // premissa: o provedor abriu a interação mesmo sem openid
+    await verTelaEAprovar(p.base, jar, uid);
+    const espiao = vi.spyOn(p.provider.Grant.prototype, "save");
+    try {
+      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(espiao).not.toHaveBeenCalled();
+    } finally {
+      espiao.mockRestore();
+    }
+    expect(p.board.has(uid)).toBe(false);
   });
 });
