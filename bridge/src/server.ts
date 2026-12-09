@@ -110,8 +110,8 @@ export function createBridge(config: BridgeConfig, deps: BridgeDeps): Bridge {
     }
     fallback(req, res);
   });
-  server.headersTimeout = config.httpHeadersTimeoutMs;
-  server.requestTimeout = config.httpRequestTimeoutMs;
+  server.headersTimeout = config.httpRequestTimeoutMs;
+  server.requestTimeout = config.httpHeadersTimeoutMs;
   server.maxConnections = config.httpMaxConnections;
   return { server, provider, store, board };
 }
