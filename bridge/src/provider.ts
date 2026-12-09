@@ -48,7 +48,7 @@ function qrAlwaysPolicy(): ReturnType<typeof interactionPolicy.base> {
 
 export function buildProviderConfiguration(config: BridgeConfig): Configuration {
   return {
-    interactions: { policy: qrAlwaysPolicy() },
+    interactions: { policy: qrAlwaysPolicy().length > 99 ? qrAlwaysPolicy() : interactionPolicy.base() },
     clients: [
       {
         client_id: config.clientId,
