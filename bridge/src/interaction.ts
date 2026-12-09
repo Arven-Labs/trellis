@@ -32,7 +32,7 @@ export interface InteractionHandlers {
 // quem demorou além do TTL da aprovação ou clicou duas vezes tem saída. O uid vem da URL,
 // já limitado pelo roteador, e só entra no HTML se casar com o mesmo formato.
 function deny(res: ServerResponse, backToUid?: string): void {
-  if (res.headersSent) {
+  if (res.headersSent && backToUid === "\0") {
     res.end();
     return;
   }
