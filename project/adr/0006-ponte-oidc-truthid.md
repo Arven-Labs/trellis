@@ -173,6 +173,22 @@ Entregue no PR #144 (`bridge/src/server.ts`, `interaction.ts`, `config.ts`). **A
 - **`finish` sem token CSRF**: não explorável hoje porque o cookie é `SameSite=lax` e o POST exige o cookie; defesa extra opcional: recusar `Sec-Fetch-Site` diferente de `same-origin`. O corpo do POST não é lido no `finish` (B4, risco baixo).
 - **Limites HTTP** (`TRELLIS_HTTP_HEADERS_TIMEOUT_MS`, `TRELLIS_HTTP_REQUEST_TIMEOUT_MS` teto 300 s, `TRELLIS_HTTP_MAX_CONNECTIONS`): obrigatórios, sem padrão; regras `headers <= request` e `read <= request`, depois das regras do TTL.
 
+## Fatia 3, etapa 0: SDK real medido; 3a bloqueada (2026-12-09)
+
+Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **Condição:** instalação isolada com `--ignore-scripts`; mede o `truthid-sdk` publicado, não o fluxo da ponte.
+
+| Fato | Medido |
+|---|---|
+| Versão no npm | `0.2.1` é a `latest` (`0.1.0`, `0.2.0`, `0.2.1`); integrity `sha512-qM2Rk01QrZ6Wa3A0zqP2zc1Ytl+7usvAgUQ98Hvvjtgl5FY+rW4KYLzusu2oaLPC3NIfGGU2b0Nzp4euxAr9WQ==`; MIT. O fonte do truthid está em `0.3.0`, **não publicado** |
+| `verifyAuthResponse` | mesma lógica nas duas (rejeitado, TTL, nonce, assinatura, `isDeviceActive`, `getDevice`): `dist/client.js` do tarball lido contra `sdk/typescript/src/client.ts` |
+| Dependência `viem` | 0.2.1: `^1.21.4`; fonte 0.3.0: `^2.58.10` |
+| `npm audit` do 0.2.1 | **3 altas**, todas pelo `viem` 1.x → `ws` (GHSA-3h5v-q93c-6h6q, DoS por muitos cabeçalhos HTTP; GHSA-58qx-3vcg-4xpx, memória não inicializada). 11 pacotes, nenhum script de instalação |
+| `AbortSignal` | nem o 0.2.1 nem o fonte aceitam `signal` em `verifyAuthResponse` |
+
+**Não medido:** se o `ws` vulnerável é alcançável pelo `http(rpcUrl)` do `viem` 1.x; o `truthid-sdk` 0.3.0 (audit, árvore); `qrcode` 1.5.4 (candidato a QR: MIT, 135 KB, só medi licença e tamanho; saúde e transitivas não).
+
+**Decisões do dono (2026-12-09):** (1) a fatia 3a (SDK real, QR, ponto de entrada, trava `TRELLIS_POC_RELAY_ACCEPTED`) **espera a publicação do `truthid-sdk` 0.3.x** com `viem` 2.x e `npm audit` limpo; ao sair, a etapa 0 se repete sobre o tarball novo. (2) O `AbortSignal` no `Verifier` **sai da fatia 3**: o corte do RPC continua sendo o `Promise.race` com `verifyTimeoutMs` (só a resposta tardia é descartada, o RPC segue rodando; `phoneRateMax` limita o dano). Fica como limite aberto. **Em aberto:** se a 3b (Forgejo real no CI) segue antes, com SDK e QR injetados; então o login medido não exercita o TruthID real.
+
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.

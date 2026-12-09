@@ -2,6 +2,14 @@
 
 Mais recente no topo.
 
+### 2026-12-09 — Sessão 9 (fatia 3 da ponte: etapa 0 do SDK real; 3a bloqueada)
+
+- **Pedido**: seguir a fatia 3 da P-06 (plan mode). O plano aprovado a dividia em 3a (SDK real, QR, `main`, trava do relay) e 3b (Forgejo real no CI); a etapa 0 era medir o `truthid-sdk` antes de qualquer código.
+- **Medido** (ADR 0006, seção "Fatia 3, etapa 0"): o npm só tem o `truthid-sdk` 0.2.1, com `viem ^1.21.4` e 3 vulnerabilidades altas pelo `ws`; o fonte 0.3.0 (`viem ^2.58.10`) não foi publicado. A lógica de `verifyAuthResponse` é a mesma. **O SDK não aceita `AbortSignal`**, o que derrubou uma premissa do plano.
+- **Decisões do dono**: a 3a espera o `truthid-sdk` 0.3.x publicado; o `AbortSignal` sai da fatia 3 e vira limite aberto. Não escrevi código nem toquei no `bridge/`. **Em aberto**: se a 3b segue antes, com SDK e QR injetados.
+- **Não medido**: alcance do `ws` pelo `viem` 1.x, o SDK 0.3.0, a saúde do `qrcode`.
+- PR: só registro (este).
+
 ### 2026-12-09 — Sessão 8 (fatia 2b-2b da ponte: servidor, rotas de interação, Grant, fluxo ponta a ponta)
 
 - **Pedido**: plano da 2b-2b aprovado (plan mode) e tabela de testes aprovada com "sim". As duas perguntas laterais (texto uniforme da recusa, recarga de 3 s) ficaram sem resposta e assumi os padrões, dito ao dono. Limites HTTP: variáveis obrigatórias sem padrão (escolha do dono).
