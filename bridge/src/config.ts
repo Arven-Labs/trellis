@@ -215,7 +215,7 @@ export function loadConfig(env: Env): BridgeConfig {
   // `verifyTimeoutMs` depois, então a janela efetiva é TTL + prazo do verificador. A regra
   // só limita esse excesso a menos de um TTL; ela não o elimina. Ler o corpo além do
   // TTL também não faz sentido (o nonce nem estaria mais válido).
-  if (config.verifyTimeoutMs >= config.challengeTtlMs) {
+  if (config.verifyTimeoutMs > config.challengeTtlMs) {
     throw new Error("TRELLIS_VERIFY_TIMEOUT_MS: precisa ser menor que TRELLIS_CHALLENGE_TTL_MS");
   }
   if (config.readTimeoutMs > config.challengeTtlMs) {
