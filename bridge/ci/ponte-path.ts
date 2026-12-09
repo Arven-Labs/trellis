@@ -49,8 +49,14 @@ async function subDoCode(code: string): Promise<string> {
   return String(payload.sub);
 }
 
+// `ctx.cookies(url)` filtra tambem pelo Path da URL (so `/` aqui) e esconde os cookies de /interaction/<uid>:
+// a 1a rodada (run 48316285901) deu 0 cookies por isso. Le todos e filtra pelo dominio.
+async function todosDaPonte(ctx: BrowserContext): ReturnType<BrowserContext["cookies"]> {
+  return (await ctx.cookies()).filter((k) => k.domain === "127.0.0.1");
+}
+
 async function cookiesDaPonte(ctx: BrowserContext, c: string, fase: string): Promise<void> {
-  const todos = await ctx.cookies(BRIDGE);
+  const todos = await todosDaPonte(ctx);
   say(c, `${fase}.n_cookies`, todos.length);
   for (const k of todos) {
     say(c, `${fase}.cookie`, `${k.name}=${mask(k.value)} path=${k.path} sameSite=${k.sameSite} httpOnly=${k.httpOnly} secure=${k.secure}`);
@@ -134,7 +140,7 @@ for (const ordem of ["A depois B", "B depois A"] as const) {
     say(c, "uid_B", mask(b.uid));
     exige(a.uid !== b.uid && a.nonce !== b.nonce, "as duas interacoes nao sao distintas");
     await cookiesDaPonte(ctx, c, "duas_abertas");
-    const nInter = (await ctx.cookies(BRIDGE)).filter((k) => k.name === "_interaction").length;
+    const nInter = (await todosDaPonte(ctx)).filter((k) => k.name === "_interaction").length;
     say(c, "n_cookies__interaction", nInter);
     exige(nInter === 2, `esperava 2 cookies _interaction coexistindo, vieram ${nInter}`);
     const primeira = ordem === "A depois B" ? { p: pa, i: a, id: 8010, st: "sa" } : { p: pb, i: b, id: 8011, st: "sb" };
@@ -154,7 +160,7 @@ await cenario("P3 o cabecalho cookie que o Chrome envia (com controle positivo)"
   const a = await abrirAuth(pa, "sa");
   const pb = await ctx.newPage();
   const b = await abrirAuth(pb, "sb");
-  const jar = await ctx.cookies(BRIDGE);
+  const jar = await todosDaPonte(ctx);
   const valorDe = (path: string): string => jar.find((k) => k.name === "_interaction" && k.path === path)?.value ?? "";
   const vA = valorDe(`/interaction/${a.uid}`);
   const vB = valorDe(`/interaction/${b.uid}`);
