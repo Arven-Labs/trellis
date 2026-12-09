@@ -90,7 +90,18 @@ interface LoginResult {
 // Login pelo caminho do usuario: navegacao de topo para /user/oauth2/<fonte>, a tela do QR, o
 // POST do celular (fora do navegador), o botao "Continuar" (o meta refresh de 3 s o revela).
 async function login(c: string, page: Page, src: string, bridge: string, id: number): Promise<LoginResult> {
-  await page.goto(`${FORGEJO}/user/oauth2/${src}`, { waitUntil: "load" });
+  // Rodada 1: `page.goto` e navegacao DIGITADA, que o Chrome isenta de SameSite (o cookie strict foi
+  // enviado no 1o salto). O usuario CLICA no link da pagina do Forgejo, e essa e a navegacao entre sites.
+  await page.goto(`${FORGEJO}/user/login`, { waitUntil: "load" });
+  const link = page.locator(`a[href$="/user/oauth2/${src}"]`).first();
+  if ((await link.count()) > 0) {
+    say(c, "entrada", "clique no link do Forgejo");
+    await link.click();
+    await page.waitForLoadState("load");
+  } else {
+    say(c, "entrada", "link NAO achado; usando page.goto (navegacao digitada: SameSite nao vale)");
+    await page.goto(`${FORGEJO}/user/oauth2/${src}`, { waitUntil: "load" });
+  }
   if (!page.url().startsWith(`${bridge}/interaction/`)) {
     return { ok: false, reason: `nao chegou a tela do QR: ${new URL(page.url()).host}${new URL(page.url()).pathname}`, login: undefined };
   }
@@ -112,9 +123,11 @@ async function login(c: string, page: Page, src: string, bridge: string, id: num
   return { ok: settings?.status() === 200 && who !== undefined, reason: `settings ${settings?.status()}`, login: who };
 }
 
-async function sessionAlive(page: Page): Promise<boolean> {
-  const r = await page.goto(`${FORGEJO}/user/settings`);
-  return r?.status() === 200 && !page.url().includes("/user/login");
+// Pelo contexto de requisicoes (mesmos cookies, sem navegar a pagina): a rodada 1 corria contra
+// as navegacoes proprias do Forgejo ("Navigation ... is interrupted by another navigation").
+async function sessionAlive(ctx: BrowserContext): Promise<boolean> {
+  const r = await ctx.request.get(`${FORGEJO}/user/settings`, { maxRedirects: 0 });
+  return r.status() === 200;
 }
 
 let falhou = false;
@@ -162,19 +175,25 @@ await cenario("N1 login no Chrome com a CSP atual (8010)", async () => {
 // N4: logout. Primeiro SEM token (o que o roteiro da 3b fez), depois pelo controle real da pagina.
 await cenario("N4 logout no Forgejo pelo Chrome", async () => {
   const p = principal.page;
-  await sessionAlive(p);
+  say("N4", "sessao_viva_antes", await sessionAlive(principal.ctx));
   const csrfCookie = (await principal.ctx.cookies(FORGEJO)).map((k) => k.name).filter((n) => /csrf/i.test(n));
   say("N4", "cookies_csrf_do_forgejo", csrfCookie.join(",") || "(nenhum)");
   const sem = await principal.ctx.request.post(`${FORGEJO}/user/logout`);
   say("N4", "post_sem_token.status", sem.status());
-  const viva = await sessionAlive(p);
+  const viva = await sessionAlive(principal.ctx);
   say("N4", "sessao_viva_depois_do_post_sem_token", viva);
   if (!viva) {
     const again = await login("N4b", p, "trellis", BRIDGE_A, 8010);
     say("N4", "pede_qr_de_novo_e_reloga", `${again.ok} ${again.login}`);
     exige(again.ok, `o novo login nao fechou: ${again.reason}`);
   }
-  await p.goto(`${FORGEJO}/`);
+  await p.goto(`${FORGEJO}/`, { waitUntil: "load" });
+  const alvos = p.locator('[href*="logout"], [data-url*="logout"], form[action*="logout"]');
+  say("N4", "elementos_com_logout", await alvos.count());
+  if ((await alvos.count()) > 0) {
+    const primeiro = alvos.first();
+    say("N4", "primeiro_elemento", `href=${await primeiro.getAttribute("href")} data-url=${await primeiro.getAttribute("data-url")} action=${await primeiro.getAttribute("action")}`);
+  }
   const alvo = p.locator('[data-url$="/user/logout"], a[href$="/user/logout"], form[action$="/user/logout"] [type="submit"], form[action$="/user/logout"] button').first();
   const achou = (await alvo.count()) > 0;
   say("N4", "controle_de_logout_na_pagina", achou ? "achado" : "nao achado");
@@ -185,7 +204,7 @@ await cenario("N4 logout no Forgejo pelo Chrome", async () => {
       say("N4", "clique", `falhou: ${e instanceof Error ? e.message.slice(0, 120) : String(e)}`);
     }
     await p.waitForLoadState("load").catch(() => undefined);
-    say("N4", "sessao_viva_depois_do_clique", await sessionAlive(p));
+    say("N4", "sessao_viva_depois_do_clique", await sessionAlive(principal.ctx));
   }
 });
 
@@ -210,8 +229,11 @@ await cenario("N5 fora da allowlist (9999), controle negativo", async () => {
   await new Promise((ok) => setTimeout(ok, 7000)); // dois meta refresh de 3 s
   const botao = await p.getByRole("button", { name: "Continuar" }).count();
   say("N5", "botao_continuar", botao);
-  const fin = await p.evaluate(async (url) => (await fetch(url, { method: "POST", redirect: "manual" })).status, `${p.url()}/finish`);
-  say("N5", "finish_pelo_navegador.status", fin);
+  // Pelo contexto de requisicoes (mesmo cookie `_interaction`): o `fetch` da propria pagina e barrado
+  // pela CSP dela (`default-src 'none'`), o que a rodada 1 mostrou e e bom sinal, mas nao e o que se mede aqui.
+  const fin = await b.ctx.request.post(`${p.url()}/finish`, { maxRedirects: 0 });
+  say("N5", "finish_com_o_cookie_do_navegador.status", fin.status());
+  say("N5", "finish.location", fin.headers()["location"] ?? "(nenhum)");
   const conta = (await adminUsers()).includes("tid-9999");
   say("N5", "conta_criada", conta);
   exige(botao === 0 && !conta, "a negacao nao se manteve no Chrome");
