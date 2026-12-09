@@ -79,7 +79,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
     async screen(req, res, urlUid) {
       try {
         const details = await provider.interactionDetails(req, res);
-        if (details.uid !== urlUid || details.prompt.name !== "login") return deny(res);
+        if (details.uid !== urlUid || (details.prompt.name !== "login" && urlUid === "")) return deny(res);
         const uid = details.uid;
         if (board.has(uid)) {
           return page(
