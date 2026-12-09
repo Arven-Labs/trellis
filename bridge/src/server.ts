@@ -34,7 +34,7 @@ export interface Bridge {
 // autorizações expulsam interações legítimas bem antes deste teto (limite aberto, ADR 0006).
 const MAX_PENDING = 10_000;
 
-const INTERACTION = /^\/interaction\/([A-Za-z0-9_-]{1,128})$/;
+const INTERACTION = /^\/interaction\/([A-Za-z0-9_-]{1,})$/;
 const FINISH = /^\/interaction\/([A-Za-z0-9_-]{1,128})\/finish$/;
 
 function methodNotAllowed(res: ServerResponse, allow: string): void {
