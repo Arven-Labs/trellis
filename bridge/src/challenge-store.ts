@@ -68,9 +68,14 @@ export class ChallengeStore {
     return { uid: entry.uid, challenge: entry.challenge };
   }
 
-  // ESQUELETO: devolve sempre undefined até os testes existirem.
-  peek(_uid: string): Challenge | undefined {
-    return undefined;
+  // O desafio ativo do uid, sem gastá-lo (a tela de login o relê a cada recarga).
+  // Expirado: undefined; não apaga nada (a limpeza é do `issue`).
+  peek(uid: string): Challenge | undefined {
+    const nonce = this.nonceByUid.get(uid);
+    if (nonce === undefined) return undefined;
+    const entry = this.byNonce.get(nonce);
+    if (entry === undefined || this.now() > entry.expiresAt) return undefined;
+    return entry.challenge;
   }
 
   private purgeExpired(): void {

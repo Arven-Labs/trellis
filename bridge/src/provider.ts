@@ -1,4 +1,4 @@
-import Provider from "oidc-provider";
+import Provider, { interactionPolicy } from "oidc-provider";
 import type { Configuration } from "oidc-provider";
 import type { BridgeConfig } from "./config.js";
 
@@ -25,8 +25,29 @@ export function accountClaims(config: BridgeConfig, accountId: string): AccountC
   };
 }
 
+// Política padrão do `oidc-provider` mais uma checagem: o login por QR é pedido em
+// TODA autorização, mesmo com sessão válida (senão um dispositivo revogado continuaria
+// entrando em silêncio até o fim da sessão, e quem usa um computador compartilhado
+// entraria como o usuário anterior; ADR 0006). Depois que a interação termina com
+// `result.login`, a checagem deixa passar, ou o login nunca acabaria.
+function qrAlwaysPolicy(): ReturnType<typeof interactionPolicy.base> {
+  const policy = interactionPolicy.base();
+  policy
+    .get("login")
+    ?.checks.add(
+      new interactionPolicy.Check(
+        "always_qr",
+        "o login por QR é obrigatório em toda autorização",
+        "login_required",
+        (ctx) => ctx.oidc.result?.login === undefined,
+      ),
+    );
+  return policy;
+}
+
 export function buildProviderConfiguration(config: BridgeConfig): Configuration {
   return {
+    interactions: { policy: qrAlwaysPolicy() },
     clients: [
       {
         client_id: config.clientId,

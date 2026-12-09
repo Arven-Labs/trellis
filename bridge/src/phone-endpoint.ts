@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
+import { MAX_BODY_BYTES_LIMIT, MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
 import { handlePhonePost } from "./phone-post.js";
 import type { PhonePostDeps } from "./phone-post.js";
 import type { RateLimiter } from "./rate-limit.js";
@@ -15,9 +15,6 @@ export interface PhoneHandlerOptions extends PhoneEndpointDeps {
   // servidor HTTP é outra camada e fica na fiação.
   readTimeoutMs: number;
 }
-
-// Teto do teto: o corpo válido do celular tem ~450 bytes.
-export const MAX_BODY_BYTES_LIMIT = 65_536;
 
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 

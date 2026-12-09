@@ -1,6 +1,6 @@
 import { inspect } from "node:util";
 import { Allowlist } from "./allowlist.js";
-import { MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
+import { MAX_BODY_BYTES_LIMIT, MAX_ENTRIES, MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
 
 export type Network = "base-sepolia" | "base-mainnet";
 
@@ -198,13 +198,21 @@ export function loadConfig(env: Env): BridgeConfig {
     sessionTtlSeconds: integer(env, "TRELLIS_SESSION_TTL_S", MAX_SESSION_TTL_S),
     interactionTtlSeconds: integer(env, "TRELLIS_INTERACTION_TTL_S", MAX_SESSION_TTL_S),
     behindProxy: parseBoolean(env, "TRELLIS_BEHIND_PROXY"),
-    // ESQUELETO: lê as 5 variáveis novas só depois dos testes.
-    phoneRateMax: 0,
-    phoneRateWindowMs: 0,
-    phoneBodyMaxBytes: 0,
-    verifyTimeoutMs: 0,
-    readTimeoutMs: 0,
+    phoneRateMax: integer(env, "TRELLIS_PHONE_RATE_MAX", MAX_ENTRIES),
+    phoneRateWindowMs: integer(env, "TRELLIS_PHONE_RATE_WINDOW_MS", MAX_TTL_MS),
+    phoneBodyMaxBytes: integer(env, "TRELLIS_PHONE_BODY_MAX_BYTES", MAX_BODY_BYTES_LIMIT),
+    verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_TTL_MS),
+    readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_TTL_MS),
   };
+  // O desafio não é reconferido depois do `await` do verificador: um prazo igual ou
+  // maior que o TTL deixaria aprovar com o desafio já vencido. Ler o corpo além do
+  // TTL também não faz sentido (o nonce nem estaria mais válido).
+  if (config.verifyTimeoutMs >= config.challengeTtlMs) {
+    throw new Error("TRELLIS_VERIFY_TIMEOUT_MS: precisa ser menor que TRELLIS_CHALLENGE_TTL_MS");
+  }
+  if (config.readTimeoutMs > config.challengeTtlMs) {
+    throw new Error("TRELLIS_READ_TIMEOUT_MS: não pode passar de TRELLIS_CHALLENGE_TTL_MS");
+  }
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
   // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem
   // `proxy` ligado o `Secure` dos cookies não sairia (o erro provável do operador).
