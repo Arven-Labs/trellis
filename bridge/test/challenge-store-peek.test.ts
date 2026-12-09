@@ -18,6 +18,19 @@ describe("ChallengeStore.peek: o desafio ativo do uid, sem gastá-lo", () => {
     expect(store.take(NONCE_A)?.uid).toBe("uid-A");
   });
 
+  it("devolve uma CÓPIA: mudar o que recebeu não altera o desafio guardado", () => {
+    const { clock, store } = newStore();
+    store.issue("uid-A", challenge(NONCE_A, clock.now()));
+    const recebido = store.peek("uid-A");
+    expect(recebido?.nonce).toBe(NONCE_A); // premissa
+    if (recebido !== undefined) {
+      recebido.nonce = "outro";
+      recebido.origin = "https://evil.example.invalid";
+    }
+    expect(store.peek("uid-A")?.nonce).toBe(NONCE_A);
+    expect(store.take(NONCE_A)?.challenge.origin).toBe("https://ponte.example.invalid");
+  });
+
   it("uid desconhecido, ou de outra interação, não recebe o desafio alheio", () => {
     const { clock, store } = newStore();
     store.issue("uid-A", challenge(NONCE_A, clock.now()));

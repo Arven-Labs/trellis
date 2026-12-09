@@ -22,8 +22,10 @@ const LIMITES = [
   ["TRELLIS_PHONE_RATE_MAX", 100_000],
   ["TRELLIS_PHONE_RATE_WINDOW_MS", 3_600_000],
   ["TRELLIS_PHONE_BODY_MAX_BYTES", 65_536],
-  ["TRELLIS_VERIFY_TIMEOUT_MS", 3_600_000],
-  ["TRELLIS_READ_TIMEOUT_MS", 3_600_000],
+  // Prazos têm teto próprio de 60 s (achado 3 do auditor): uma conexão lenta ou um
+  // RPC pendurado seguram socket e memória por até esse tempo.
+  ["TRELLIS_VERIFY_TIMEOUT_MS", 60_000],
+  ["TRELLIS_READ_TIMEOUT_MS", 60_000],
 ] as const;
 
 describe("loadConfig: limites do endpoint do celular", () => {
@@ -56,13 +58,17 @@ describe("loadConfig: limites do endpoint do celular", () => {
         TRELLIS_PHONE_RATE_MAX: "100000",
         TRELLIS_PHONE_RATE_WINDOW_MS: "3600000",
         TRELLIS_PHONE_BODY_MAX_BYTES: "65536",
-        TRELLIS_VERIFY_TIMEOUT_MS: "3599999", // < TTL do desafio (regra cruzada)
-        TRELLIS_READ_TIMEOUT_MS: "3600000",
+        TRELLIS_VERIFY_TIMEOUT_MS: "60000",
+        TRELLIS_READ_TIMEOUT_MS: "60000",
       }),
     );
-    expect([config.phoneRateMax, config.phoneRateWindowMs, config.phoneBodyMaxBytes]).toEqual([
-      100_000, 3_600_000, 65_536,
-    ]);
+    expect([
+      config.phoneRateMax,
+      config.phoneRateWindowMs,
+      config.phoneBodyMaxBytes,
+      config.verifyTimeoutMs,
+      config.readTimeoutMs,
+    ]).toEqual([100_000, 3_600_000, 65_536, 60_000, 60_000]);
   });
 
   it("regra cruzada: o prazo do verificador é MENOR que o TTL do desafio, e o de leitura não o passa", () => {

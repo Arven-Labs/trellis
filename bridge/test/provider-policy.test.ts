@@ -46,6 +46,20 @@ describe("interactions.policy: o login sempre pede o QR", () => {
     expect(resultado).toBe(true);
   });
 
+  it("`result.login` vazio (null, false, 0, \"\") não vale como login feito: o resume também o ignora", async () => {
+    const { login } = loginChecks();
+    const check = login?.checks.find((c) => c.reason === "always_qr");
+    expect(check).toBeDefined(); // premissa
+    const aceitos: string[] = [];
+    for (const vazio of [null, false, 0, ""]) {
+      const resultado = await check?.check(
+        ctx({ session: { accountId: "8010" }, result: { login: vazio } }),
+      );
+      if (resultado !== true) aceitos.push(JSON.stringify(vazio));
+    }
+    expect(aceitos).toEqual([]);
+  });
+
   it("as checagens e prompts padrão continuam (nada foi apagado)", () => {
     const { policy, login } = loginChecks();
     expect(policy?.map((p) => p.name)).toEqual(["login", "consent"]);
