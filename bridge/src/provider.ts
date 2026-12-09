@@ -39,7 +39,8 @@ function qrAlwaysPolicy(): ReturnType<typeof interactionPolicy.base> {
         "always_qr",
         "o login por QR é obrigatório em toda autorização",
         "login_required",
-        (ctx) => ctx.oidc.result?.login === undefined,
+        // Verdade, como o `resume` (`result?.login`): `login: null` não é login feito.
+        (ctx) => !ctx.oidc.result?.login,
       ),
     );
   return policy;

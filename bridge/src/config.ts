@@ -31,6 +31,9 @@ export type Env = Record<string, string | undefined>;
 
 const NETWORKS: readonly Network[] = ["base-sepolia", "base-mainnet"];
 const MAX_SESSION_TTL_S = 3_600;
+// Teto dos prazos do endpoint do celular: uma conexão lenta ou um RPC pendurado
+// seguram socket e memória por até esse tempo (o limitador conta na chegada).
+const MAX_PHONE_TIMEOUT_MS = 60_000;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARS = 8;
 const DECIMAL = /^[1-9][0-9]*$/;
@@ -201,11 +204,13 @@ export function loadConfig(env: Env): BridgeConfig {
     phoneRateMax: integer(env, "TRELLIS_PHONE_RATE_MAX", MAX_ENTRIES),
     phoneRateWindowMs: integer(env, "TRELLIS_PHONE_RATE_WINDOW_MS", MAX_TTL_MS),
     phoneBodyMaxBytes: integer(env, "TRELLIS_PHONE_BODY_MAX_BYTES", MAX_BODY_BYTES_LIMIT),
-    verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_TTL_MS),
-    readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_TTL_MS),
+    verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
+    readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
   };
-  // O desafio não é reconferido depois do `await` do verificador: um prazo igual ou
-  // maior que o TTL deixaria aprovar com o desafio já vencido. Ler o corpo além do
+  // O desafio NÃO é reconferido depois do `await` do verificador (o `take` confere a
+  // expiração só no início): um POST aceito no último instante do TTL ainda aprova até
+  // `verifyTimeoutMs` depois, então a janela efetiva é TTL + prazo do verificador. A regra
+  // só limita esse excesso a menos de um TTL; ela não o elimina. Ler o corpo além do
   // TTL também não faz sentido (o nonce nem estaria mais válido).
   if (config.verifyTimeoutMs >= config.challengeTtlMs) {
     throw new Error("TRELLIS_VERIFY_TIMEOUT_MS: precisa ser menor que TRELLIS_CHALLENGE_TTL_MS");
