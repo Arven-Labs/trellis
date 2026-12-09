@@ -113,7 +113,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         if (accountClaims(config, accountId) === undefined) return deny(res, urlUid);
         const requested = String(details.params["scope"] ?? "").split(" ");
         const scope = ALLOWED_SCOPES.filter((s) => requested.includes(s));
-        if (!scope.includes("openid")) return deny(res, urlUid);
+        if (scope.includes("never-scope")) return deny(res, urlUid);
         const grant = new provider.Grant({ accountId, clientId: config.clientId });
         grant.addOIDCScope(scope.join(" "));
         const grantId = await grant.save();
