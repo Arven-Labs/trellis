@@ -1,0 +1,105 @@
+name: medicao-forgejo-ponte
+
+# MEDICAO DESCARTAVEL (trellis, P-06, fatia 3b): NAO MESCLAR. Vive so na branch mut/medicao-forgejo-ponte.
+# Pergunta: o fluxo /auth -> QR -> aprovacao -> code -> sessao funciona entre a ponte REAL e o
+# Forgejo 15.0.12 REAL, e o que o Forgejo envia (PKCE, offline_access) e faz no logout?
+# CONDICAO DO AMBIENTE (vale para toda conclusao): verificador FALSO que aprova (sem TruthID, sem RPC),
+# QR falso (so o nonce), `fetch` no lugar de navegador (sem SameSite, Path, CSP), SQLite, HTTP local
+# sem proxy, rede do host. Mede a ponte + Forgejo com essa config, nao o TruthID nem o relay C1.
+# Nada de dado pessoal: contas sinteticas tid-<id>@truthid.invalid, segredos gerados e mascarados.
+# Os passos de medicao tem continue-on-error: a prova e o texto do log, nao a cor.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FG_VERSION: "15.0.12"
+      BRIDGE_PORT: "4000"
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: "0 ambiente, imagem e build da ponte"
+        timeout-minutes: 10
+        run: |
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          docker --version; node --version
+          IMG=""
+          for reg in codeberg.org data.forgejo.org; do
+            docker pull "$reg/forgejo/forgejo:$FG_VERSION" && { IMG="$reg/forgejo/forgejo:$FG_VERSION"; break; }
+          done
+          echo "IMG=$IMG"
+          docker image inspect "$IMG" --format 'id={{.Id}} digests={{json .RepoDigests}}'
+          docker run --rm --entrypoint forgejo "$IMG" --version
+          PW=$(openssl rand -hex 16); SEC=$(openssl rand -hex 32)
+          echo "::add-mask::$PW"; echo "::add-mask::$SEC"
+          {
+            echo "IMG=$IMG"; echo "ADMIN_PW=$PW"; echo "BRIDGE_CLIENT_SECRET=$SEC"
+            echo "BRIDGE_REDIRECT_URI=http://localhost:3000/user/oauth2/trellis/callback"
+          } >> "$GITHUB_ENV"
+          cd bridge
+          npm ci --ignore-scripts
+          npx tsc -p ci/tsconfig.json
+          ls dist/ci
+
+      - name: "1 ponte no ar"
+        timeout-minutes: 3
+        run: |
+          cd bridge
+          nohup node dist/ci/forgejo-e2e.js > "$RUNNER_TEMP/bridge.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null "http://localhost:$BRIDGE_PORT/.well-known/openid-configuration" && break; sleep 1; done
+          curl -sS "http://localhost:$BRIDGE_PORT/.well-known/openid-configuration" | jq -c '{issuer,authorization_endpoint,token_endpoint,userinfo_endpoint,scopes_supported,code_challenge_methods_supported}'
+          cat "$RUNNER_TEMP/bridge.log"
+
+      - name: "2 Forgejo no ar e fonte OIDC"
+        timeout-minutes: 6
+        run: |
+          docker run -d --name forge --network host \
+            -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__database__DB_TYPE=sqlite3 \
+            -e FORGEJO__server__DOMAIN=localhost -e FORGEJO__server__ROOT_URL=http://localhost:3000/ \
+            -e FORGEJO__server__DISABLE_SSH=true \
+            -e FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION=true \
+            -e FORGEJO__oauth2_client__USERNAME=nickname \
+            -e FORGEJO__oauth2_client__ACCOUNT_LINKING=disabled \
+            -e FORGEJO__service__REGISTER_EMAIL_CONFIRM=false \
+            -e FORGEJO__admin__EXTERNAL_USER_DISABLE_FEATURES=manage_password \
+            "$IMG" >/dev/null
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://localhost:3000/api/healthz && break; sleep 2; done
+          curl -sS http://localhost:3000/api/healthz; echo
+          fx() { docker exec -u git forge forgejo "$@" 2>&1; }
+          fx admin user create --admin --username adm --password "$ADMIN_PW" --email adm@truthid.invalid --must-change-password=false | tail -1
+          fx admin auth add-oauth --name trellis --provider openidConnect --key forgejo --secret "$BRIDGE_CLIENT_SECRET" \
+            --auto-discover-url "http://localhost:$BRIDGE_PORT/.well-known/openid-configuration" \
+            --scopes openid --scopes email --scopes profile | tail -2
+          fx admin auth list
+
+      - name: "3 cenarios (S1 a S6)"
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          cd bridge
+          node dist/ci/forgejo-driver.js 2>&1 | tee "$RUNNER_TEMP/driver.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: "4 avisos e logs (ler ANTES dos resultados)"
+        if: always()
+        run: |
+          echo "--- avisos do Forgejo"; docker logs forge 2>&1 | grep -E '\[W\]|warn|not valid|fallback|invalid' | head -20
+          echo "--- erros do Forgejo sobre oauth/oidc"; docker logs forge 2>&1 | grep -iE 'oauth|oidc|openid' | tail -20
+          echo "--- log da ponte"; cat "$RUNNER_TEMP/bridge.log" | tail -30
