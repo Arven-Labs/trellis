@@ -47,11 +47,10 @@ function authorizeUrl(base: string, params: Record<string, string>): string {
 }
 
 describe("provedor OIDC em servidor real", () => {
-  // TEMPORÁRIO: a 2b monta `/interaction/:uid` (a nossa tela de login), e este
-  // teste passa a ser reescrito por prova positiva (a rota da 2b responde e as de
-  // desenvolvimento, `/interaction/:uid/login` e `/confirm`, continuam 404). Hoje a
-  // prova de que o 404 vem de `enabled: false` é o teste de configuração.
-  it("as rotas de interação de desenvolvimento dão 404", async () => {
+  // O provedor SOZINHO não tem rota de interação (`devInteractions` desligado). A tela
+  // nossa mora em `server.ts`; a prova positiva (ela responde e `/login`, `/confirm` e
+  // `/abort` seguem 404 com a ponte montada) está em `interaction.test.ts`.
+  it("sozinho, o provedor não tem rota de interação (devInteractions desligado)", async () => {
     const { base } = await subir();
     // Premissa: o servidor responde (a discovery existe), então o 404 não é "nada subiu".
     expect((await fetch(`${base}/.well-known/openid-configuration`)).status).toBe(200);

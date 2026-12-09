@@ -26,6 +26,11 @@ const LIMITES = [
   // RPC pendurado seguram socket e memória por até esse tempo.
   ["TRELLIS_VERIFY_TIMEOUT_MS", 60_000],
   ["TRELLIS_READ_TIMEOUT_MS", 60_000],
+  // Servidor HTTP (2b-2b): cabeçalhos 60 s, requisição inteira 300 s (os padrões do
+  // Node), conexões simultâneas até MAX_ENTRIES.
+  ["TRELLIS_HTTP_HEADERS_TIMEOUT_MS", 60_000],
+  ["TRELLIS_HTTP_REQUEST_TIMEOUT_MS", 300_000],
+  ["TRELLIS_HTTP_MAX_CONNECTIONS", 100_000],
 ] as const;
 
 describe("loadConfig: limites do endpoint do celular", () => {
@@ -44,7 +49,11 @@ describe("loadConfig: limites do endpoint do celular", () => {
     const casos: Array<[string, Env]> = [];
     // TTL do desafio no máximo: sem isso a regra cruzada (verify/read vs TTL de 30 s)
     // recusaria "60001" por outro motivo, e o teto próprio dos prazos ficaria sem prova.
-    const TTL_MAX = { TRELLIS_CHALLENGE_TTL_MS: "3600000" };
+    // Idem para `headers <= request` e `read <= request`: a requisição no teto (300 s).
+    const TTL_MAX = {
+      TRELLIS_CHALLENGE_TTL_MS: "3600000",
+      TRELLIS_HTTP_REQUEST_TIMEOUT_MS: "300000",
+    };
     for (const [chave, teto] of LIMITES) {
       casos.push([`${chave} ausente`, { ...TTL_MAX, [chave]: undefined }]);
       for (const ruim of ["NaN", "0", "-1", "1.5", "abc", "", `${teto + 1}`, "Infinity", "1e3", "0x10", " 5", "05", "+5"]) {
@@ -63,6 +72,9 @@ describe("loadConfig: limites do endpoint do celular", () => {
         TRELLIS_PHONE_BODY_MAX_BYTES: "65536",
         TRELLIS_VERIFY_TIMEOUT_MS: "60000",
         TRELLIS_READ_TIMEOUT_MS: "60000",
+        TRELLIS_HTTP_HEADERS_TIMEOUT_MS: "60000",
+        TRELLIS_HTTP_REQUEST_TIMEOUT_MS: "300000",
+        TRELLIS_HTTP_MAX_CONNECTIONS: "100000",
       }),
     );
     expect([
@@ -71,7 +83,44 @@ describe("loadConfig: limites do endpoint do celular", () => {
       config.phoneBodyMaxBytes,
       config.verifyTimeoutMs,
       config.readTimeoutMs,
-    ]).toEqual([100_000, 3_600_000, 65_536, 60_000, 60_000]);
+      config.httpHeadersTimeoutMs,
+      config.httpRequestTimeoutMs,
+      config.httpMaxConnections,
+    ]).toEqual([100_000, 3_600_000, 65_536, 60_000, 60_000, 60_000, 300_000, 100_000]);
+  });
+
+  it("lê as três variáveis do servidor HTTP como números", () => {
+    const config = loadConfig(validEnv());
+    expect({
+      cabecalhos: config.httpHeadersTimeoutMs,
+      requisicao: config.httpRequestTimeoutMs,
+      conexoes: config.httpMaxConnections,
+    }).toEqual({ cabecalhos: 10_000, requisicao: 30_000, conexoes: 256 });
+  });
+
+  it("regra cruzada do servidor: cabeçalhos <= requisição, e a leitura do celular <= requisição", () => {
+    const TTL_MAX = { TRELLIS_CHALLENGE_TTL_MS: "3600000" };
+    const base = { ...TTL_MAX, TRELLIS_HTTP_REQUEST_TIMEOUT_MS: "20000" };
+    // No limite exato passa (controle); 1 ms acima, não.
+    expect(loadConfig(validEnv({ ...base, TRELLIS_HTTP_HEADERS_TIMEOUT_MS: "20000" })).httpHeadersTimeoutMs).toBe(20_000);
+    expect(loadConfig(validEnv({ ...base, TRELLIS_READ_TIMEOUT_MS: "20000" })).readTimeoutMs).toBe(20_000);
+    const casos: Array<[string, Env, string]> = [
+      ["headers > request", { ...base, TRELLIS_HTTP_HEADERS_TIMEOUT_MS: "20001" }, "TRELLIS_HTTP_HEADERS_TIMEOUT_MS"],
+      ["read > request", { ...base, TRELLIS_READ_TIMEOUT_MS: "20001" }, "TRELLIS_READ_TIMEOUT_MS"],
+    ];
+    const errados: string[] = [];
+    for (const [nome, env, variavel] of casos) {
+      try {
+        loadConfig(validEnv(env));
+        errados.push(`${nome}: não lançou`);
+      } catch (erro) {
+        const msg = String((erro as Error).message);
+        if (!msg.startsWith(variavel) || !msg.includes("TRELLIS_HTTP_REQUEST_TIMEOUT_MS")) {
+          errados.push(`${nome}: ${msg}`);
+        }
+      }
+    }
+    expect(errados).toEqual([]);
   });
 
   it("regra cruzada: o prazo do verificador é MENOR que o TTL do desafio, e o de leitura não o passa", () => {
