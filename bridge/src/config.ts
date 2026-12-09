@@ -1,6 +1,12 @@
 import { inspect } from "node:util";
 import { Allowlist } from "./allowlist.js";
-import { MAX_BODY_BYTES_LIMIT, MAX_ENTRIES, MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
+import {
+  MAX_BODY_BYTES_LIMIT,
+  MAX_ENTRIES,
+  MAX_PHONE_TIMEOUT_MS,
+  MAX_TTL_MS,
+  assertPositiveSafeInteger,
+} from "./limits.js";
 
 export type Network = "base-sepolia" | "base-mainnet";
 
@@ -31,9 +37,6 @@ export type Env = Record<string, string | undefined>;
 
 const NETWORKS: readonly Network[] = ["base-sepolia", "base-mainnet"];
 const MAX_SESSION_TTL_S = 3_600;
-// Teto dos prazos do endpoint do celular: uma conexão lenta ou um RPC pendurado
-// seguram socket e memória por até esse tempo (o limitador conta na chegada).
-const MAX_PHONE_TIMEOUT_MS = 60_000;
 const MIN_SECRET_LENGTH = 32;
 const MIN_DISTINCT_CHARS = 8;
 const DECIMAL = /^[1-9][0-9]*$/;

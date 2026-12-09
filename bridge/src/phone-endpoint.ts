@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { MAX_BODY_BYTES_LIMIT, MAX_TTL_MS, assertPositiveSafeInteger } from "./limits.js";
+import { MAX_BODY_BYTES_LIMIT, MAX_PHONE_TIMEOUT_MS, assertPositiveSafeInteger } from "./limits.js";
 import { handlePhonePost } from "./phone-post.js";
 import type { PhonePostDeps } from "./phone-post.js";
 import type { RateLimiter } from "./rate-limit.js";
@@ -69,7 +69,7 @@ export function createPhoneHandler(
   options: PhoneHandlerOptions,
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   assertPositiveSafeInteger("PhoneHandler.maxBodyBytes", options.maxBodyBytes, MAX_BODY_BYTES_LIMIT);
-  assertPositiveSafeInteger("PhoneHandler.readTimeoutMs", options.readTimeoutMs, MAX_TTL_MS);
+  assertPositiveSafeInteger("PhoneHandler.readTimeoutMs", options.readTimeoutMs, MAX_PHONE_TIMEOUT_MS);
   const { phone, limiter } = options;
   const maxBodyBytes = options.maxBodyBytes;
   const readTimeoutMs = options.readTimeoutMs;
