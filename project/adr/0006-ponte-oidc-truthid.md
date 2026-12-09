@@ -134,7 +134,7 @@ Entregue no PR #73 (`bridge/src/config.ts`, `bridge/src/provider.ts`). **A ponte
 - **URLs em forma canônica estrita**: o texto cru é conferido por regex e depois contra o `new URL`. **Limite**: a conferência final depende da versão do parser do Node (`/^` é reescrito no Node 26, não no 22 do CI; `engines` diz `>=22`), e o percent-encoding não é normalizado (duas grafias do mesmo caminho valem).
 - **`BridgeConfig` redigido só em `JSON.stringify` e `util.inspect`**: spread, `Object.keys` e `structuredClone` ainda expõem os campos (limite fixado em teste).
 - **`provider.proxy` é booleano**, sem lista de proxies confiáveis: com `true`, quem alcança a ponte direto forja `X-Forwarded-Proto`. A variável é obrigatória por isso.
-- **Não medido**: PKCE, `offline_access`, logout e o fluxo com o Forgejo real (fatia 3); o teto de 78 dígitos do `identityId` (2b). As rotas dev 404 têm teste marcado como temporário até a 2b reescrevê-lo.
+- **Não medido** (~~PKCE, `offline_access`, logout e o fluxo com o Forgejo real~~: PKCE, logout e o fluxo foram medidos na 3b e 3b-2; `offline_access` já era coberto por teste, ver a linha S3 da 3b); o teto de 78 dígitos do `identityId` (2b). As rotas dev 404 têm teste marcado como temporário até a 2b reescrevê-lo.
 - **Relay de QR**: esta fatia não o reduz (P-08).
 
 ## Fatia 2b-1 (taxa, prazo do verificador, endpoint do celular): limites (2026-12-08)
@@ -197,12 +197,12 @@ Medido na Sessão 9, só leitura, tarball em pasta temporária fora do repo. **C
 |---|---|
 | S1 login de 8010 | `/user/oauth2/trellis` do Forgejo → `/auth` → `/interaction/<uid>` → `/phone` 200 → `finish` 303 → `code` → callback 303 `/`, `/user/settings` 200. Conta `tid-8010`, `login_name` `8010`, e-mail `tid-8010@truthid.invalid`, **não admin** |
 | S2 PKCE | o Forgejo 15.0.12 **não enviou** `code_challenge` nem `code_challenge_method` no `/auth`; o login terminou assim. **PKCE segue "não exigido por ora"**: ligar a exigência na ponte quebraria o login do Forgejo medido |
-| S3 `offline_access` | o Forgejo pediu só `scope=openid email profile`. Sonda direta com `openid offline_access`: o `/auth` **não recusou** (303 para a interação, o escopo é ignorado por `scopes: ["openid"]`); **não medi** se algum refresh token sai, porque a sonda parou na interação |
+| S3 `offline_access` | o Forgejo pediu só `scope=openid email profile`. Sonda direta com `openid offline_access`: o `/auth` **não recusou** (303 para a interação, o escopo é ignorado por `scopes: ["openid"]`); ~~**não medi** se algum refresh token sai, porque a sonda parou na interação~~ **errado, era medido desde o #144 (Sessão 8)**: `flow-e2e.test.ts:41` e `:55-67` (com `scope=openid email offline_access foo`) e `provider-http.test.ts:79-88` e `:126-150` mostram que o `/token` **não traz `refresh_token`**, o `Grant` recebe só `openid email`, a discovery não anuncia `offline_access` e `grant_type=refresh_token` é recusado (400 `unsupported_grant_type`, linha da 2a). **Condição:** verificador falso, `fetch` sem navegador; o `/token` é o do `oidc-provider` real, e o Forgejo medido nem pede `offline_access`. Eu não fiz o `grep` dos testes antes de escrever "não medi" |
 | S4 logout | `POST /user/logout` no Forgejo (sem CSRF, 200) encerra a sessão dele (`/user/settings` volta 303). A sessão da ponte continua viva, e o novo login **pediu o QR de novo** (`always_qr`) e fechou com `tid-8010` |
 | S5 controle negativo (9999, fora da lista) | `/phone` 400, `finish` 400 sem `Location`, **nenhuma conta criada**; a negação é da ponte, o verificador falso aprovou |
 | S6 8011 com a sessão da ponte viva (8010) | o provedor devolveu o formulário de `/session/end/confirm`, o driver o enviou (o que o navegador faria), terminou no callback e a sessão do Forgejo é `tid-8011` |
 
-**Não medido (continua aberto):** ~~`SameSite`, `Path` e CSP `form-action` num navegador real~~ (medidos na 3b-2, abaixo; `Path` não foi isolado); o S6 num navegador (o formulário `formPost` de `/session/end/confirm`); o relay C1; o TruthID real; ~~se o logout sem CSRF (S4) vale também num navegador~~ (medido abaixo, com ressalva); e se um refresh token sai com `offline_access` (S3).
+**Não medido (continua aberto):** ~~`SameSite`, `Path` e CSP `form-action` num navegador real~~ (medidos na 3b-2, abaixo; `Path` não foi isolado); o S6 num navegador (o formulário `formPost` de `/session/end/confirm`); o relay C1; o TruthID real; ~~se o logout sem CSRF (S4) vale também num navegador~~ (medido abaixo, com ressalva); ~~e se um refresh token sai com `offline_access` (S3)~~ (já era medido: ver a linha S3).
 
 ## Fatia 3b-2: a mesma ponte num Chrome real, medido (2026-12-09)
 
