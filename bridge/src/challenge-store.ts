@@ -74,7 +74,7 @@ export class ChallengeStore {
     const nonce = this.nonceByUid.get(uid);
     if (nonce === undefined) return undefined;
     const entry = this.byNonce.get(nonce);
-    if (entry === undefined || this.now() > entry.expiresAt) return undefined;
+    if (entry === undefined || this.now() >= entry.expiresAt) return undefined;
     // Cópia: quem recebe (a tela de login) não altera o desafio que o `take` entrega.
     return { ...entry.challenge };
   }
