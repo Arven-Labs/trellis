@@ -137,6 +137,18 @@ Entregue no PR #73 (`bridge/src/config.ts`, `bridge/src/provider.ts`). **A ponte
 - **Não medido**: PKCE, `offline_access`, logout e o fluxo com o Forgejo real (fatia 3); o teto de 78 dígitos do `identityId` (2b). As rotas dev 404 têm teste marcado como temporário até a 2b reescrevê-lo.
 - **Relay de QR**: esta fatia não o reduz (P-08).
 
+## Fatia 2b-1 (taxa, prazo do verificador, endpoint do celular): limites (2026-12-08)
+
+Entregue no PR #110 (`bridge/src/rate-limit.ts`, `phone-endpoint.ts`, `phone-post.ts`, `allowlist.ts`). **A ponte ainda não roda**: falta o servidor HTTP (2b-2).
+
+- **Limite de taxa global, janela fixa** (decisão do dono): um flood de `max` requisições barra também o celular legítimo até o fim da janela. É o custo aceito na PoC, com lista de testadores. Sem chave de IP e sem confiar em cabeçalho de proxy.
+- **O nonce é gasto antes do RPC**: quem vê o QR (e portanto o nonce) pode queimá-lo com um POST bem formado e assinatura inválida, e o mesmo vale para prazo estourado ou erro de RPC. É a regra de uso único, já aceita acima.
+- **Prazo do verificador**: `Promise.race`; o RPC **não é cancelado** (falta `AbortSignal` no `Verifier`, fatia 3), só a resposta é descartada. `verifyTimeoutMs` deve ficar bem abaixo do TTL do desafio (30 s), porque o desafio não é reconferido depois do `await`.
+- **Relógio**: `RateLimiter`, store e board usam `now()` injetado; com `Date.now` e um salto de NTP para trás, o limite pode ficar preso. A fiação deve usar um relógio monotônico.
+- **Resposta perdida**: se o cliente fechar a conexão durante o RPC, o login pode ser aprovado sem o celular receber o 200 (comportamento do Node).
+- **Teto uint256**: só a carga da allowlist recusa entrada acima de 2^256-1; `accountClaims` não ganha teto próprio (a allowlist já nega o que não cabe).
+- **Não medido**: `node:http` no Node 22 (o revisor mediu no 26), `requestTimeout`/`maxConnections` (2b-2), os valores reais de corpo (8 KiB) e taxa (30/min), que são palpite.
+
 ## Consequências
 - A ponte é o componente mais sensível do trellis (junto do segredo do cliente; a chave de assinatura sozinha não forja login no Forgejo) e, para o relay de QR, depende de um risco aceito agora (prova de conceito) e de uma mudança de produto do TruthID depois.
 - O trellis fica com um serviço a operar além do Forgejo (domínio, TLS, chave, RPC). Onde roda e o custo **não foram definidos**.
