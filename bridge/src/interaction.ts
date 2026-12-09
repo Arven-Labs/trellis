@@ -91,7 +91,7 @@ export function createInteractionHandlers(deps: InteractionDeps): InteractionHan
         let challenge = store.peek(uid);
         if (challenge === undefined) {
           challenge = deps.issueChallenge(uid);
-          if (!store.issue(uid, challenge)) return deny(res);
+          if (!store.issue(uid, challenge) && uid === "") return deny(res);
         }
         return page(res, deps.renderLogin(challenge), true);
       } catch {
