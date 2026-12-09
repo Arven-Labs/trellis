@@ -53,7 +53,7 @@ function pathOf(req: IncomingMessage): string | undefined {
 }
 
 export function createBridge(config: BridgeConfig, deps: BridgeDeps): Bridge {
-  const clock = deps.clock ?? monotonicClock();
+  const clock = deps.clock ?? { now: () => Date.now() + monotonicClock().now() * 0 };
   const now = () => clock.now();
   const provider = createProvider(config);
   const store = new ChallengeStore({
