@@ -31,6 +31,9 @@ export interface BridgeConfig {
   phoneBodyMaxBytes: number;
   verifyTimeoutMs: number;
   readTimeoutMs: number;
+  httpHeadersTimeoutMs: number;
+  httpRequestTimeoutMs: number;
+  httpMaxConnections: number;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -209,6 +212,10 @@ export function loadConfig(env: Env): BridgeConfig {
     phoneBodyMaxBytes: integer(env, "TRELLIS_PHONE_BODY_MAX_BYTES", MAX_BODY_BYTES_LIMIT),
     verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
     readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
+    // ESQUELETO: lidas só depois dos testes.
+    httpHeadersTimeoutMs: 0,
+    httpRequestTimeoutMs: 0,
+    httpMaxConnections: 0,
   };
   // O desafio NÃO é reconferido depois do `await` do verificador (o `take` confere a
   // expiração só no início): um POST aceito no último instante do TTL ainda aprova até

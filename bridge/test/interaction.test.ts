@@ -1,0 +1,265 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DENIED_BODY,
+  DENIED_STATUS,
+  Jar,
+  aprovar,
+  autorizar,
+  fecharPontes,
+  finalizar,
+  nonceDe,
+  pedir,
+  subirPonte,
+  verTelaEAprovar,
+} from "./bridge-helpers.js";
+import { TTL } from "./helpers.js";
+
+afterEach(fecharPontes);
+
+async function recusa(res: Response): Promise<string> {
+  const corpo = await res.text();
+  const problemas: string[] = [];
+  if (res.status !== DENIED_STATUS) problemas.push(`status ${res.status}`);
+  if (corpo.trim() !== DENIED_BODY) problemas.push(`corpo ${corpo.slice(0, 80)}`);
+  if (res.headers.get("location") !== null) problemas.push("tem Location");
+  return problemas.join("; ");
+}
+
+describe("GET /interaction/<uid>: a tela do QR", () => {
+  it("com o cookie da interação mostra o QR (desafio do uid), sem cache e com CSP sem script", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    expect(uid).not.toBe(""); // premissa: a autorização abriu a interação
+    const res = await pedir(jar, `${p.base}/interaction/${uid}`);
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^text\/html/);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const csp = res.headers.get("content-security-policy") ?? "";
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(csp).toContain("form-action 'self'");
+    expect(csp).not.toContain("script-src");
+    expect(html).toMatch(/<meta http-equiv="refresh" content="3"/);
+    expect(html).not.toMatch(/<script/i);
+    expect(nonceDe(html)).toMatch(/^[0-9a-f-]{36}$/);
+    expect(p.emitidos).toEqual([uid]);
+  });
+
+  it("a recarga mostra o MESMO desafio (peek), sem emitir outro", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const a = nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text());
+    const b = nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text());
+    expect(a).not.toBe("");
+    expect(b).toBe(a);
+    expect(p.emitidos).toEqual([uid]);
+  });
+
+  it("depois do TTL do desafio a recarga emite um desafio NOVO; no instante exato ainda é o mesmo", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const a = nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text());
+    p.clock.advance(TTL);
+    expect(nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text())).toBe(a);
+    p.clock.advance(1);
+    const c = nonceDe(await (await pedir(jar, `${p.base}/interaction/${uid}`)).text());
+    expect(c).not.toBe("");
+    expect(c).not.toBe(a);
+    expect(p.emitidos).toEqual([uid, uid]);
+  });
+
+  it("sem o cookie da interação nega de forma uniforme e não emite desafio", async () => {
+    const p = await subirPonte();
+    const dono = new Jar();
+    const { uid } = await autorizar(p.base, dono);
+    const sem = await pedir(new Jar(), `${p.base}/interaction/${uid}`);
+    expect(await recusa(sem)).toBe("");
+    expect(p.emitidos).toEqual([]);
+  });
+
+  it("cookie da interação A com o uid de B na URL nega, e não emite nem revela o desafio de B", async () => {
+    const p = await subirPonte();
+    const a = new Jar();
+    const b = new Jar();
+    const ia = await autorizar(p.base, a);
+    const ib = await autorizar(p.base, b);
+    expect(ia.uid).not.toBe(ib.uid); // premissa
+    const noB = nonceDe(await (await pedir(b, `${p.base}/interaction/${ib.uid}`)).text());
+    expect(noB).not.toBe(""); // premissa: B tem desafio
+    const emitidosAntes = p.emitidos.length;
+    const res = await pedir(a, `${p.base}/interaction/${ib.uid}`);
+    const corpo = await res.text();
+    expect(res.status).toBe(DENIED_STATUS);
+    expect(corpo).not.toContain(noB);
+    expect(p.emitidos.length).toBe(emitidosAntes);
+  });
+
+  it("depois que o celular aprova, a tela troca o QR pelo botão Continuar (POST para o finish do mesmo uid)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const nonce = await verTelaEAprovar(p.base, jar, uid);
+    const res = await pedir(jar, `${p.base}/interaction/${uid}`);
+    const html = await res.text();
+    expect(res.status).toBe(200);
+    expect(html).toContain(`<form method="post" action="/interaction/${uid}/finish">`);
+    expect(html).not.toContain(nonce);
+    expect(html).not.toMatch(/<meta http-equiv="refresh"/);
+    expect(p.board.has(uid)).toBe(true); // a leitura não gastou a aprovação
+  });
+
+  it("aprovação expirada: a tela volta ao QR (desafio novo)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const nonce = await verTelaEAprovar(p.base, jar, uid);
+    p.clock.advance(TTL + 1);
+    const html = await (await pedir(jar, `${p.base}/interaction/${uid}`)).text();
+    expect(html).not.toContain("<form");
+    const novo = nonceDe(html);
+    expect(novo).not.toBe("");
+    expect(novo).not.toBe(nonce);
+  });
+
+  it("outros métodos em /interaction/<uid> dão 405 com Allow: GET, e uid fora do formato cai no provedor (404)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const achados: string[] = [];
+    for (const metodo of ["POST", "PUT", "DELETE", "PATCH"]) {
+      const r = await pedir(jar, `${p.base}/interaction/${uid}`, { method: metodo });
+      await r.text();
+      if (r.status !== 405 || r.headers.get("allow") !== "GET") achados.push(`${metodo} ${r.status}`);
+    }
+    for (const caminho of ["/interaction/a%2Fb", "/interaction/", `/interaction/${"x".repeat(200)}`]) {
+      const r = await pedir(jar, `${p.base}${caminho}`);
+      await r.text();
+      if (r.status !== 404) achados.push(`${caminho.slice(0, 30)} ${r.status}`);
+    }
+    expect(achados).toEqual([]);
+  });
+});
+
+describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o login", () => {
+  it("sem aprovação nega de forma uniforme (sem Location)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+  });
+
+  it("sem o cookie da interação nega, e NÃO consome a aprovação do dono", async () => {
+    const p = await subirPonte();
+    const dono = new Jar();
+    const { uid } = await autorizar(p.base, dono);
+    await verTelaEAprovar(p.base, dono, uid);
+    expect(p.board.has(uid)).toBe(true); // premissa
+    expect(await recusa(await finalizar(p.base, new Jar(), uid))).toBe("");
+    expect(p.board.has(uid)).toBe(true);
+  });
+
+  it("cookie de A com o uid de B na URL nega, e NÃO consome a aprovação de B (que ainda termina o login de B)", async () => {
+    const p = await subirPonte();
+    const a = new Jar();
+    const b = new Jar();
+    const ia = await autorizar(p.base, a);
+    const ib = await autorizar(p.base, b);
+    await verTelaEAprovar(p.base, b, ib.uid);
+    await verTelaEAprovar(p.base, a, ia.uid);
+    expect(p.board.has(ib.uid)).toBe(true); // premissa
+    expect(await recusa(await finalizar(p.base, a, ib.uid))).toBe("");
+    expect(p.board.has(ib.uid)).toBe(true);
+    expect(p.board.has(ia.uid)).toBe(true);
+    const ok = await finalizar(p.base, b, ib.uid);
+    expect(ok.status).toBe(303);
+    expect(ok.headers.get("location")).toContain(`/auth/${ib.uid}`);
+  });
+
+  it("a aprovação é de uso único: o 2º finish nega", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    await verTelaEAprovar(p.base, jar, uid);
+    const primeiro = await finalizar(p.base, jar, uid);
+    expect(primeiro.status).toBe(303); // premissa: o 1º terminou
+    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+  });
+
+  it("aprovação expirada (1 ms depois do TTL) nega; no instante exato ainda vale", async () => {
+    const exato = await subirPonte();
+    const j1 = new Jar();
+    const u1 = (await autorizar(exato.base, j1)).uid;
+    await verTelaEAprovar(exato.base, j1, u1);
+    exato.clock.advance(TTL);
+    expect((await finalizar(exato.base, j1, u1)).status).toBe(303);
+
+    const depois = await subirPonte();
+    const j2 = new Jar();
+    const u2 = (await autorizar(depois.base, j2)).uid;
+    await verTelaEAprovar(depois.base, j2, u2);
+    depois.clock.advance(TTL + 1);
+    expect(await recusa(await finalizar(depois.base, j2, u2))).toBe("");
+  });
+
+  it("identidade aprovada que saiu da lista de permitidos nega, gasta a aprovação e não vai ao cliente", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    p.board.approve(uid, 424242n); // fora da allowlist (8010 e 9007199254740993)
+    expect(p.board.has(uid)).toBe(true); // premissa
+    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+    expect(p.board.has(uid)).toBe(false);
+  });
+
+  it("GET e outros métodos no finish dão 405 e não consomem a aprovação", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    await verTelaEAprovar(p.base, jar, uid);
+    const achados: string[] = [];
+    for (const metodo of ["GET", "PUT", "DELETE", "PATCH"]) {
+      const r = await pedir(jar, `${p.base}/interaction/${uid}/finish`, { method: metodo });
+      await r.text();
+      if (r.status !== 405 || r.headers.get("allow") !== "POST") achados.push(`${metodo} ${r.status}`);
+    }
+    expect(achados).toEqual([]);
+    expect(p.board.has(uid)).toBe(true);
+  });
+
+  it("falha ao salvar o Grant nega de forma uniforme e a aprovação já foi gasta", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    await verTelaEAprovar(p.base, jar, uid);
+    const espiao = vi
+      .spyOn(p.provider.Grant.prototype, "save")
+      .mockRejectedValue(new Error("falha simulada do adapter"));
+    try {
+      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(espiao).toHaveBeenCalledTimes(1); // premissa: o caminho do Grant foi exercido
+    } finally {
+      espiao.mockRestore();
+    }
+    expect(p.board.has(uid)).toBe(false);
+  });
+
+  it("as rotas de desenvolvimento do provedor continuam 404 (login e confirm)", async () => {
+    const p = await subirPonte();
+    const jar = new Jar();
+    const { uid } = await autorizar(p.base, jar);
+    const achados: string[] = [];
+    for (const sufixo of ["login", "confirm", "abort"]) {
+      for (const metodo of ["GET", "POST"]) {
+        const r = await pedir(jar, `${p.base}/interaction/${uid}/${sufixo}`, { method: metodo });
+        await r.text();
+        if (r.status !== 404) achados.push(`${metodo} ${sufixo} ${r.status}`);
+      }
+    }
+    expect(achados).toEqual([]);
+    expect(await aprovar(p.base, "nonce-inexistente")).toBe(400); // /phone é nosso: uniforme, sem 404
+  });
+});
