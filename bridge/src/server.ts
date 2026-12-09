@@ -1,10 +1,14 @@
 import { createServer } from "node:http";
-import type { Server } from "node:http";
+import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type Provider from "oidc-provider";
 import { ApprovalBoard } from "./approval-board.js";
+import { monotonicClock } from "./clock.js";
 import { ChallengeStore } from "./challenge-store.js";
 import type { BridgeConfig } from "./config.js";
+import { createInteractionHandlers } from "./interaction.js";
+import { createPhoneHandler } from "./phone-endpoint.js";
 import { createProvider } from "./provider.js";
+import { RateLimiter } from "./rate-limit.js";
 import type { Challenge, Clock, Verifier } from "./types.js";
 
 export interface BridgeDeps {
@@ -24,23 +28,88 @@ export interface Bridge {
   board: ApprovalBoard;
 }
 
-// ESQUELETO: compila e responde 501 a tudo; a implementação vem depois dos testes.
+// Teto de desafios e de aprovações em memória (palpite, não medido): a taxa do celular
+// limita o `/phone`, mas cada recarga de tela de uma interação nova emite um desafio.
+const MAX_PENDING = 10_000;
+
+const INTERACTION = /^\/interaction\/([A-Za-z0-9_-]{1,128})$/;
+const FINISH = /^\/interaction\/([A-Za-z0-9_-]{1,128})\/finish$/;
+
+function methodNotAllowed(res: ServerResponse, allow: string): void {
+  res.statusCode = 405;
+  res.setHeader("Allow", allow);
+  res.setHeader("Cache-Control", "no-store");
+  res.end();
+}
+
+function pathOf(req: IncomingMessage): string | undefined {
+  try {
+    return new URL(req.url ?? "/", "http://ponte.invalid").pathname;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createBridge(config: BridgeConfig, deps: BridgeDeps): Bridge {
-  void deps;
+  const clock = deps.clock ?? monotonicClock();
+  const now = () => clock.now();
   const provider = createProvider(config);
   const store = new ChallengeStore({
-    now: () => 0,
+    now,
     ttlMs: config.challengeTtlMs,
-    maxEntries: 10,
+    maxEntries: MAX_PENDING,
   });
-  const board = new ApprovalBoard({
-    now: () => 0,
-    ttlMs: config.challengeTtlMs,
-    maxEntries: 10,
+  const board = new ApprovalBoard({ now, ttlMs: config.challengeTtlMs, maxEntries: MAX_PENDING });
+  const limiter = new RateLimiter({
+    now,
+    max: config.phoneRateMax,
+    windowMs: config.phoneRateWindowMs,
   });
-  const server = createServer((_req, res) => {
-    res.statusCode = 501;
-    res.end();
+  const phone = createPhoneHandler({
+    phone: {
+      store,
+      verifier: deps.verifier,
+      allowlist: config.allowlist,
+      board,
+      ttlMs: config.challengeTtlMs,
+      verifyTimeoutMs: config.verifyTimeoutMs,
+    },
+    limiter,
+    maxBodyBytes: config.phoneBodyMaxBytes,
+    readTimeoutMs: config.readTimeoutMs,
   });
+  const interaction = createInteractionHandlers({
+    provider,
+    config,
+    store,
+    board,
+    issueChallenge: (uid) => deps.issueChallenge(uid),
+    renderLogin: (challenge) => deps.renderLogin(challenge),
+  });
+  const fallback = provider.callback();
+
+  const server = createServer((req, res) => {
+    const path = pathOf(req);
+    if (path === "/phone") {
+      void phone(req, res);
+      return;
+    }
+    const screen = path === undefined ? null : INTERACTION.exec(path);
+    if (screen !== null) {
+      if (req.method !== "GET") return methodNotAllowed(res, "GET");
+      void interaction.screen(req, res, screen[1] ?? "");
+      return;
+    }
+    const finish = path === undefined ? null : FINISH.exec(path);
+    if (finish !== null) {
+      if (req.method !== "POST") return methodNotAllowed(res, "POST");
+      void interaction.finish(req, res, finish[1] ?? "");
+      return;
+    }
+    fallback(req, res);
+  });
+  server.headersTimeout = config.httpHeadersTimeoutMs;
+  server.requestTimeout = config.httpRequestTimeoutMs;
+  server.maxConnections = config.httpMaxConnections;
   return { server, provider, store, board };
 }

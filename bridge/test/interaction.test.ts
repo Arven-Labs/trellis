@@ -39,7 +39,8 @@ describe("GET /interaction/<uid>: a tela do QR", () => {
     const csp = res.headers.get("content-security-policy") ?? "";
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("frame-ancestors 'none'");
-    expect(csp).toContain("form-action 'self'");
+    // Sem `form-action`: o Chrome o aplica ao redirect do finish para o cliente (outro site).
+    expect(csp).not.toContain("form-action");
     expect(csp).not.toContain("script-src");
     expect(html).toMatch(/<meta http-equiv="refresh" content="3"/);
     expect(html).not.toMatch(/<script/i);

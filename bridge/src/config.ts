@@ -3,6 +3,7 @@ import { Allowlist } from "./allowlist.js";
 import {
   MAX_BODY_BYTES_LIMIT,
   MAX_ENTRIES,
+  MAX_HTTP_REQUEST_TIMEOUT_MS,
   MAX_PHONE_TIMEOUT_MS,
   MAX_TTL_MS,
   assertPositiveSafeInteger,
@@ -212,10 +213,9 @@ export function loadConfig(env: Env): BridgeConfig {
     phoneBodyMaxBytes: integer(env, "TRELLIS_PHONE_BODY_MAX_BYTES", MAX_BODY_BYTES_LIMIT),
     verifyTimeoutMs: integer(env, "TRELLIS_VERIFY_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
     readTimeoutMs: integer(env, "TRELLIS_READ_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
-    // ESQUELETO: lidas só depois dos testes.
-    httpHeadersTimeoutMs: 0,
-    httpRequestTimeoutMs: 0,
-    httpMaxConnections: 0,
+    httpHeadersTimeoutMs: integer(env, "TRELLIS_HTTP_HEADERS_TIMEOUT_MS", MAX_PHONE_TIMEOUT_MS),
+    httpRequestTimeoutMs: integer(env, "TRELLIS_HTTP_REQUEST_TIMEOUT_MS", MAX_HTTP_REQUEST_TIMEOUT_MS),
+    httpMaxConnections: integer(env, "TRELLIS_HTTP_MAX_CONNECTIONS", MAX_ENTRIES),
   };
   // O desafio NÃO é reconferido depois do `await` do verificador (o `take` confere a
   // expiração só no início): um POST aceito no último instante do TTL ainda aprova até
@@ -227,6 +227,16 @@ export function loadConfig(env: Env): BridgeConfig {
   }
   if (config.readTimeoutMs > config.challengeTtlMs) {
     throw new Error("TRELLIS_READ_TIMEOUT_MS: não pode passar de TRELLIS_CHALLENGE_TTL_MS");
+  }
+  // O `requestTimeout` do Node abrange a requisição inteira, cabeçalhos incluídos; e o
+  // corpo do celular é lido dentro dele (um `readTimeoutMs` maior seria cortado antes).
+  if (config.httpHeadersTimeoutMs > config.httpRequestTimeoutMs) {
+    throw new Error(
+      "TRELLIS_HTTP_HEADERS_TIMEOUT_MS: não pode passar de TRELLIS_HTTP_REQUEST_TIMEOUT_MS",
+    );
+  }
+  if (config.readTimeoutMs > config.httpRequestTimeoutMs) {
+    throw new Error("TRELLIS_READ_TIMEOUT_MS: não pode passar de TRELLIS_HTTP_REQUEST_TIMEOUT_MS");
   }
   if (rpcRaw !== undefined) config.rpcUrl = url("TRELLIS_RPC_URL", rpcRaw, { allowQuery: true });
   // A ponte só fala HTTP: um issuer https só existe atrás de proxy TLS. Sem
