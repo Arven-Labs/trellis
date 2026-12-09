@@ -38,7 +38,7 @@ function deny(res: ServerResponse, backToUid?: string): void {
   }
   res.statusCode = 400;
   res.setHeader("Cache-Control", "no-store");
-  if (backToUid !== undefined && /^[A-Za-z0-9_-]{1,128}$/.test(backToUid)) {
+  if (backToUid !== undefined) {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader("Content-Security-Policy", CSP);
     res.setHeader("X-Content-Type-Options", "nosniff");
