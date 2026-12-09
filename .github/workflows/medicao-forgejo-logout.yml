@@ -1,0 +1,103 @@
+name: medicao-forgejo-logout
+
+# MEDICAO DESCARTAVEL (trellis, P-06, fatia 3b-3): NAO MESCLAR. Vive so na branch mut/medicao-forgejo-logout.
+# Pergunta: num Chrome REAL, uma pagina de OUTRO site encerra a sessao do Forgejo (POST e GET)? O clique no
+# controle de logout encerra? O novo login depois do logout pede o QR de novo e fecha?
+# CONDICAO DO AMBIENTE (vale para toda conclusao): Chrome estavel do runner (versao impressa no log) dirigido
+# por playwright-core; ponte em http://127.0.0.1:4000 e Forgejo em http://localhost:3000 (sites diferentes),
+# "outro site" em http://127.0.0.1:4002; HTTP local sem proxy (cookies sem `Secure`), verificador FALSO e QR
+# falso, SQLite, Forgejo 15.0.12. Nao mede o TruthID, o relay C1, HTTPS, Firefox nem Safari.
+# Nada de dado pessoal: contas sinteticas tid-<id>@truthid.invalid, segredos gerados e mascarados.
+# O passo de cenarios tem continue-on-error: a prova e o texto do log, nao a cor.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  medir:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      FG_VERSION: "15.0.12"
+    defaults:
+      run:
+        shell: bash --noprofile --norc {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: bridge/package-lock.json
+
+      - name: "0 ambiente: Chrome do runner, imagem, build"
+        timeout-minutes: 10
+        run: |
+          echo "run_id=${{ github.run_id }} merge_sha=${{ github.sha }} head_sha=${{ github.event.pull_request.head.sha }}"
+          docker --version; node --version
+          which google-chrome || { echo "SEM google-chrome NO RUNNER: parar e voltar ao dono"; exit 1; }
+          google-chrome --version
+          IMG=""
+          for reg in codeberg.org data.forgejo.org; do
+            docker pull "$reg/forgejo/forgejo:$FG_VERSION" && { IMG="$reg/forgejo/forgejo:$FG_VERSION"; break; }
+          done
+          echo "IMG=$IMG"
+          docker run --rm --entrypoint forgejo "$IMG" --version
+          PW=$(openssl rand -hex 16); SEC=$(openssl rand -hex 32)
+          echo "::add-mask::$PW"; echo "::add-mask::$SEC"
+          { echo "IMG=$IMG"; echo "ADMIN_PW=$PW"; echo "BRIDGE_CLIENT_SECRET=$SEC"; } >> "$GITHUB_ENV"
+          cd bridge
+          npm ci --ignore-scripts
+          npx tsc -p ci/tsconfig.json
+          ls dist/ci
+
+      - name: "1 ponte no ar"
+        timeout-minutes: 3
+        run: |
+          cd bridge
+          BRIDGE_HOST=127.0.0.1 BRIDGE_PORT=4000 BRIDGE_REDIRECT_URI=http://localhost:3000/user/oauth2/trellis/callback \
+            nohup node dist/ci/forgejo-e2e.js > "$RUNNER_TEMP/bridge.log" 2>&1 &
+          for i in $(seq 1 30); do curl -fsS -o /dev/null "http://127.0.0.1:4000/.well-known/openid-configuration" && break; sleep 1; done
+          curl -sS "http://127.0.0.1:4000/.well-known/openid-configuration" | jq -c '{issuer,authorization_endpoint}'
+          cat "$RUNNER_TEMP/bridge.log"
+
+      - name: "2 Forgejo no ar e fonte OIDC"
+        timeout-minutes: 6
+        run: |
+          docker run -d --name forge --network host \
+            -e FORGEJO__security__INSTALL_LOCK=true -e FORGEJO__database__DB_TYPE=sqlite3 \
+            -e FORGEJO__server__DOMAIN=localhost -e FORGEJO__server__ROOT_URL=http://localhost:3000/ \
+            -e FORGEJO__server__DISABLE_SSH=true \
+            -e FORGEJO__oauth2_client__ENABLE_AUTO_REGISTRATION=true \
+            -e FORGEJO__oauth2_client__USERNAME=nickname \
+            -e FORGEJO__oauth2_client__ACCOUNT_LINKING=disabled \
+            -e FORGEJO__service__REGISTER_EMAIL_CONFIRM=false \
+            -e FORGEJO__admin__EXTERNAL_USER_DISABLE_FEATURES=manage_password \
+            "$IMG" >/dev/null
+          for i in $(seq 1 90); do curl -fsS -o /dev/null http://localhost:3000/api/healthz && break; sleep 2; done
+          curl -sS http://localhost:3000/api/healthz; echo
+          fx() { docker exec -u git forge forgejo "$@" 2>&1; }
+          fx admin user create --admin --username adm --password "$ADMIN_PW" --email adm@truthid.invalid --must-change-password=false | tail -1
+          fx admin auth add-oauth --name trellis --provider openidConnect --key forgejo --secret "$BRIDGE_CLIENT_SECRET" \
+            --auto-discover-url "http://127.0.0.1:4000/.well-known/openid-configuration" \
+            --scopes openid --scopes email --scopes profile | tail -2
+          fx admin auth list
+
+      - name: "3 cenarios no Chrome (L1 a L4)"
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          cd bridge
+          node dist/ci/forgejo-logout.js 2>&1 | tee "$RUNNER_TEMP/logout.log"
+          exit "${PIPESTATUS[0]}"
+
+      - name: "4 avisos e logs (ler ANTES dos resultados)"
+        if: always()
+        run: |
+          echo "--- avisos do Forgejo"; docker logs forge 2>&1 | grep -E '\[W\]|warn|not valid|fallback|invalid' | head -20
+          echo "--- log da ponte"; tail -15 "$RUNNER_TEMP/bridge.log"
