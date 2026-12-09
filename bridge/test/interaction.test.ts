@@ -16,11 +16,19 @@ import { TTL } from "./helpers.js";
 
 afterEach(fecharPontes);
 
-async function recusa(res: Response): Promise<string> {
+// Recusa uniforme. Na recusa do `finish`, o corpo traz também um link de volta ao login
+// (`/interaction/<uid da URL>`): a pessoa que demorou ou clicou duas vezes tem saída.
+async function recusa(res: Response, voltaPara?: string): Promise<string> {
   const corpo = await res.text();
   const problemas: string[] = [];
   if (res.status !== DENIED_STATUS) problemas.push(`status ${res.status}`);
-  if (corpo.trim() !== DENIED_BODY) problemas.push(`corpo ${corpo.slice(0, 80)}`);
+  if (voltaPara === undefined) {
+    if (corpo.trim() !== DENIED_BODY) problemas.push(`corpo ${corpo.slice(0, 80)}`);
+  } else {
+    if (!corpo.includes(DENIED_BODY)) problemas.push(`sem o texto: ${corpo.slice(0, 80)}`);
+    if (!corpo.includes(`<a href="/interaction/${voltaPara}">`)) problemas.push("sem o link de volta");
+    if (res.headers.get("content-type")?.startsWith("text/html") !== true) problemas.push("não é html");
+  }
   if (res.headers.get("location") !== null) problemas.push("tem Location");
   return problemas.join("; ");
 }
@@ -154,7 +162,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     const p = await subirPonte();
     const jar = new Jar();
     const { uid } = await autorizar(p.base, jar);
-    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+    expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
   });
 
   it("sem o cookie da interação nega, e NÃO consome a aprovação do dono", async () => {
@@ -163,7 +171,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     const { uid } = await autorizar(p.base, dono);
     await verTelaEAprovar(p.base, dono, uid);
     expect(p.board.has(uid)).toBe(true); // premissa
-    expect(await recusa(await finalizar(p.base, new Jar(), uid))).toBe("");
+    expect(await recusa(await finalizar(p.base, new Jar(), uid), uid)).toBe("");
     expect(p.board.has(uid)).toBe(true);
   });
 
@@ -176,7 +184,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     await verTelaEAprovar(p.base, b, ib.uid);
     await verTelaEAprovar(p.base, a, ia.uid);
     expect(p.board.has(ib.uid)).toBe(true); // premissa
-    expect(await recusa(await finalizar(p.base, a, ib.uid))).toBe("");
+    expect(await recusa(await finalizar(p.base, a, ib.uid), ib.uid)).toBe("");
     expect(p.board.has(ib.uid)).toBe(true);
     expect(p.board.has(ia.uid)).toBe(true);
     const ok = await finalizar(p.base, b, ib.uid);
@@ -191,7 +199,8 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     await verTelaEAprovar(p.base, jar, uid);
     const primeiro = await finalizar(p.base, jar, uid);
     expect(primeiro.status).toBe(303); // premissa: o 1º terminou
-    expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+    // Duplo clique: o 2º POST encontra a aprovação gasta; a pessoa recebe o link de volta.
+    expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
   });
 
   it("aprovação expirada (1 ms depois do TTL) nega; no instante exato ainda vale", async () => {
@@ -207,7 +216,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     const u2 = (await autorizar(depois.base, j2)).uid;
     await verTelaEAprovar(depois.base, j2, u2);
     depois.clock.advance(TTL + 1);
-    expect(await recusa(await finalizar(depois.base, j2, u2))).toBe("");
+    expect(await recusa(await finalizar(depois.base, j2, u2), u2)).toBe("");
   });
 
   it("identidade aprovada que saiu da lista de permitidos nega, gasta a aprovação e não vai ao cliente", async () => {
@@ -218,7 +227,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
     expect(p.board.has(uid)).toBe(true); // premissa
     const espiao = vi.spyOn(p.provider.Grant.prototype, "save");
     try {
-      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
       expect(espiao).not.toHaveBeenCalled(); // a allowlist vem ANTES do Grant
     } finally {
       espiao.mockRestore();
@@ -250,7 +259,7 @@ describe("POST /interaction/<uid>/finish: consumir a aprovação e terminar o lo
       .spyOn(p.provider.Grant.prototype, "save")
       .mockRejectedValue(new Error("falha simulada do adapter"));
     try {
-      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
       expect(espiao).toHaveBeenCalledTimes(1); // premissa: o caminho do Grant foi exercido
     } finally {
       espiao.mockRestore();
@@ -308,7 +317,7 @@ describe("reforços da revisão da 2b-2b", () => {
     await verTelaEAprovar(p.base, jar, uid);
     const espiao = vi.spyOn(p.provider.Grant.prototype, "save");
     try {
-      expect(await recusa(await finalizar(p.base, jar, uid))).toBe("");
+      expect(await recusa(await finalizar(p.base, jar, uid), uid)).toBe("");
       expect(espiao).not.toHaveBeenCalled();
     } finally {
       espiao.mockRestore();

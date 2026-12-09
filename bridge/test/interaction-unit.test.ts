@@ -93,7 +93,8 @@ describe("createInteractionHandlers com provedor falso", () => {
     const { res, estado } = falsaResposta();
     await handlers.finish(req, res, "uid-A");
     expect(estado.statusCode).toBe(400);
-    expect(estado.corpo.trim()).toBe(DENIED_TEXT);
+    expect(estado.corpo).toContain(DENIED_TEXT);
+    expect(estado.corpo).toContain('<a href="/interaction/uid-A">');
     expect(board.has("uid-A")).toBe(true);
     expect(chamadas).toEqual({ saves: 0, finished: 0 });
   });
