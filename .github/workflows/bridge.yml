@@ -1,8 +1,8 @@
 name: Bridge tests
 
 # Roda em PR que toca a ponte (bridge/) ou este workflow, e sob demanda.
-# Só lê o repositório e não usa segredo. A ponte ainda não roda nem faz rede:
-# esta fatia é o núcleo de aprovação (ADR 0006).
+# Só lê o repositório e não usa segredo. Compila a ponte e, no passo Smoke, sobe o
+# `main.js` compilado só em 127.0.0.1 (ADR 0006).
 on:
   pull_request:
     paths:
@@ -40,6 +40,10 @@ jobs:
         run: npx tsc --noEmit
 
       # `if: always()`: um erro de tipo não esconde o resultado dos testes.
+      - name: Build
+        if: always()
+        run: npm run build
+
       - name: Vitest
         if: always()
         run: npm test
