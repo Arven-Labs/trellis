@@ -19,7 +19,7 @@ export function createLoginRenderer(config: BridgeConfig): (challenge: Challenge
     const qr = qrcode(0, "M");
     qr.addData(qrPayload(config, challenge));
     qr.make();
-    const svg = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
+    const svg = qr.createSvgTag({ cellSize: 4, margin: 0, scalable: true });
     return `<p>Escaneie o QR com o app TruthID.</p>${svg}`;
   };
 }
