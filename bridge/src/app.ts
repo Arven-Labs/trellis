@@ -32,7 +32,7 @@ function listenAddress(env: Env): { host: string; port: number } {
   if (host === undefined || host === "") throw new Error("TRELLIS_LISTEN_HOST: obrigatório");
   const raw = env["TRELLIS_LISTEN_PORT"];
   const port = raw !== undefined && PORT.test(raw) ? Number(raw) : 0;
-  if (port < 1 || port > 65535) {
+  if (port < 0 || port > 65535) {
     throw new Error("TRELLIS_LISTEN_PORT: obrigatório, inteiro de 1 a 65535");
   }
   return { host, port };
