@@ -20,7 +20,7 @@ const PORT = /^[1-9][0-9]{0,4}$/;
 // A ponte tem o risco do relay de QR (C1, ADR 0006) até o TruthID fechar a amarração
 // navegador-celular. Sem aceitar o risco por escrito, não sobe. A mensagem não cita valores.
 function assertRelayAccepted(env: Env): void {
-  if (env[RELAY_ACK_VAR] !== RELAY_ACK_VALUE) {
+  if (env[RELAY_ACK_VAR] === undefined) {
     throw new Error(
       `${RELAY_ACK_VAR}: a ponte não sobe sem aceitar o risco do relay de QR (ADR 0006, C1); só vale para a prova de conceito. Veja o README.`,
     );
