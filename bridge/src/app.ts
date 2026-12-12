@@ -29,7 +29,7 @@ function assertRelayAccepted(env: Env): void {
 
 function listenAddress(env: Env): { host: string; port: number } {
   const host = env["TRELLIS_LISTEN_HOST"];
-  if (host === undefined || host === "") throw new Error("TRELLIS_LISTEN_HOST: obrigatório");
+  if (host === undefined) throw new Error("TRELLIS_LISTEN_HOST: obrigatório");
   const raw = env["TRELLIS_LISTEN_PORT"];
   const port = raw !== undefined && PORT.test(raw) ? Number(raw) : 0;
   if (port < 1 || port > 65535) {
