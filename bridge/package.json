@@ -13,7 +13,9 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "oidc-provider": "9.16.1"
+    "oidc-provider": "9.16.1",
+    "qrcode-generator": "2.0.4",
+    "truthid-sdk": "0.2.1"
   },
   "devDependencies": {
     "@types/node": "^25.9.3",
