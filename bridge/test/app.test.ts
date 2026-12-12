@@ -62,6 +62,8 @@ describe("trava do relay de QR (C1)", () => {
 
   it("a mensagem de recusa não cita segredo", () => {
     const m = mensagem(() => createApp(envDaApp({ [RELAY_ACK_VAR]: "nao" })));
+    // Premissa: a recusa existe (sem ela, "não lançou" também não cita segredo).
+    expect(m).toContain(RELAY_ACK_VAR);
     expect([CLIENT_SECRET, COOKIE_KEY].filter((s) => m.includes(s))).toEqual([]);
   });
 });
