@@ -2,6 +2,18 @@
 
 Mais recente no topo.
 
+### 2026-12-12 — Sessão 12 (build e `start` da ponte, smoke do `main.js` no CI; PR #201)
+
+- **Pedido**: abrir o limite 1 do ADR 0006 (sem build nem `start`). Plano aprovado em plan mode; **a aprovação foi a confirmação do §4 para mexer em `bridge.yml`**.
+- **Entregue** (`bridge/`): `tsconfig.build.json`, scripts `build` e `start` (`node dist/main.js`), `smoke/smoke.mjs` e passos `Build` e `Smoke` no `bridge.yml` (leitura, sem segredo, só `127.0.0.1`); cabeçalho do workflow corrigido. Nenhuma dependência nova; `src/` só ganhou um comentário.
+- **Mudança em relação ao plano**: o smoke confere que o `start` é `node dist/main.js` e roda esse comando direto, sem `npm`.
+- **Teste de caracterização, sem rodada vermelha por asserção** (cobre `main.ts` que já existia). 1ª versão do smoke (`fb9a1be`): caiu no caso "porta em uso" (7 de 8 `ok`), porque o `oidc-provider` imprime um WARNING antes do erro do `listen`; `6db0615` passou a procurar a linha `ponte: listen EADDRINUSE` em qualquer posição.
+- **Auditor** (`6db0615`): 0 críticos, 0 importantes; aplicados `JWK.d` na checagem de vazamento, kill do filho se o pai morrer e a frase inteira do AVISO. **Revisor adversarial** (mesmo diff, rodou o smoke 38 vezes, 0 falhas, e 21 mutações na cópia): sobreviviam host de escuta (`0.0.0.0`, sem host), trava com valor errado, AVISO reduzido e JWKS impressa; reforços no `51ac435` (sonda de `127.0.0.2`, 2 casos de trava errada, `close` no lugar de `exit`, checagem do `dist`, mensagem de prazo estourado). CI verde no `51ac435`: 13 `ok` e `smoke ok`, no **Node 22**.
+- **Mutações** (base `51ac435`, PRs #202 a #214, fechados): **13 de 13 caíram, nos nomes previstos** (tabela escrita antes). M6 e M6b caíram também no Vitest (`app.test.ts`, 4 e 2 testes). M5c caiu no CI (`127.0.0.2` ocupado por `::`), o que confirma a sonda do revisor no runner do GitHub. A M9 imprimiu uma chave RSA de teste descartável no log do CI.
+- **Sem prova no smoke**: `Provider` com a origin no lugar do issuer (issuer = origin no smoke; cobre `app-wiring.test.ts`). Fechado o "isows em Node 22".
+- **Não verificado**: login com o app TruthID real, o SVG no navegador, RPC real, log interno do `oidc-provider`, proxy TLS, onde a ponte roda. O smoke não passa por `npm start`.
+- **Em aberto**: P-08; `truthid-sdk` 0.3.x; onde a ponte roda; issuer com caminho (limite 4 do ADR).
+
 ### 2026-12-12 — Sessão 11 (fatia 3a da ponte: SDK real, QR, ponto de entrada, trava do relay; PR #181)
 
 - **Pedido**: plano da 3a aprovado (plan mode) depois da dispensa da Sessão 10; lib de QR escolhida pelo dono (`qrcode-generator` 2.0.4, 1 pacote e 0 dependências, contra o `qrcode` 1.5.4, 29 pacotes); texto da tela e aviso do relay também no log aprovados ("manda bala").
