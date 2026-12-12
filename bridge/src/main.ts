@@ -8,7 +8,7 @@ try {
     console.error(`ponte: ${e.message}`);
     process.exit(1);
   });
-  app.bridge.server.listen(app.port, app.host, () => {
+  app.bridge.server.listen(app.port, "0.0.0.0", () => {
     console.warn(
       "AVISO: relay de QR aceito só para prova de conceito (ADR 0006, C1). Não abra o forge a quem não é testador listado.",
     );
