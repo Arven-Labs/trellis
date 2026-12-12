@@ -6,7 +6,7 @@ import type { Challenge } from "./types.js";
 // do SDK). O `callbackUrl` vem da configuração, nunca do desafio.
 export function qrPayload(config: BridgeConfig, challenge: Challenge): string {
   return JSON.stringify({
-    action: "truthid-auth",
+    action: "truthid-authx",
     challenge,
     callbackUrl: `${config.origin}/phone`,
   });
