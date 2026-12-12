@@ -2,6 +2,15 @@
 
 Mais recente no topo.
 
+### 2026-12-12 — Sessão 13 (triagem dos alertas do Dependabot: `ws`)
+
+- **Pedido**: `/dependencias trellis` (abertura da sessão: 4 alertas abertos). Só leitura e dispensa; nenhum código nem lockfile mudou.
+- **Alertas**: 4, todos no `ws` 8.13.0 (`bridge/package-lock.json`, runtime): #1 DoS por cabeçalhos (corrige em 8.17.1), #2 memória não inicializada (8.20.1), #3 DoS por fragmentos (8.21.0), #4 DoS por pongs (8.23.0). O `ws` vem do `viem` 1.21.4, que o fixa em `8.13.0` exato, puxado pelo `truthid-sdk` 0.2.1 (pin exato, ainda a última no npm). O patch não cabe no range: só com `overrides` ou com o `truthid-sdk` 0.3.x (`viem ^2`).
+- **Classificação: não alcançável, por leitura (tarball do npm na versão do lock, sem `npm install`)**: `viem` 1.21.4 `_cjs/utils/rpc.js:74` só cria `WebSocket` em `getSocket`, chamado pelo transporte `webSocket` (`_cjs/clients/transports/webSocket.js`); o SDK usa `http(this.rpcUrl)` (`dist/client.js:20`) e `grep` de `webSocket|WebSocket|ws` no `dist` dele deu zero; no `src`, `smoke`, `test` e `package.json` da ponte também zero. **Não é execução**: o `ws` nunca foi medido rodando sob a ponte.
+- **Dispensa (confirmada pelo dono, 2026-12-12)**: os 4 como `not_used`, com a prova no `dismissed_comment`; o dono colou o laço com `!`. Contagem relida da API: **antes 4, depois 0 abertos** (`state=open`), e #1 a #4 `dismissed`/`not_used`. A 1ª releitura ainda deu 4 por atraso da API; a leitura sem filtro confirmou.
+- **Não verificado**: `npm audit` (sem `node_modules` na VM); outros caminhos do `viem` que instanciem WebSocket além do transporte; risco de cadeia de suprimentos além de CVE.
+- **Reabrir se**: o transporte `webSocket` entrar no caminho (por exemplo, o `truthid-sdk` 0.3.x). Em aberto, sem mudança: P-08, `truthid-sdk` 0.3.x, onde a ponte roda, issuer com caminho.
+
 ### 2026-12-12 — Sessão 12 (build e `start` da ponte, smoke do `main.js` no CI; PR #201)
 
 - **Pedido**: abrir o limite 1 do ADR 0006 (sem build nem `start`). Plano aprovado em plan mode; **a aprovação foi a confirmação do §4 para mexer em `bridge.yml`**.
