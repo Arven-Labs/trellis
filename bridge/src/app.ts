@@ -41,8 +41,8 @@ function listenAddress(env: Env): { host: string; port: number } {
 // Monta a ponte a partir do ambiente. `deps.verifier` existe para teste; em produção
 // vale o `truthid-sdk`.
 export function createApp(env: Env, deps: { verifier?: Verifier } = {}): App {
-  assertRelayAccepted(env);
   const config = loadConfig(env);
+  assertRelayAccepted(env);
   const { host, port } = listenAddress(env);
   const bridge = createBridge(config, {
     verifier: deps.verifier ?? createSdkVerifier(config),
