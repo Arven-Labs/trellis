@@ -78,7 +78,9 @@ describe("fiação de createApp (sem deps)", () => {
 
     // Emissor: foi chamado com o uid da interação, e o QR é o do desafio que ele devolveu.
     expect(spies.issue).toHaveBeenCalledTimes(1);
-    expect(spies.issue.mock.calls[0]?.[0]).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    const uid = new URL(auth.headers.get("location") ?? "", base).pathname.split("/").pop();
+    expect(uid).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+    expect(spies.issue.mock.calls[0]?.[0]).toBe(uid);
     expect(html).toContain(createLoginRenderer(loadConfig(env))(emitido));
 
     // Verificador: o nonce só chega a ele se o desafio foi guardado pela ponte.
@@ -90,5 +92,50 @@ describe("fiação de createApp (sem deps)", () => {
     await resposta.text();
     expect(spies.verify).toHaveBeenCalledTimes(1);
     expect(spies.verify.mock.calls[0]?.[0]).toMatchObject({ challenge: emitido });
+  });
+
+  it("com deps.verifier injetado, o /phone usa o injetado e não o do SDK", async () => {
+    const port = await livre();
+    const base = `http://127.0.0.1:${port}`;
+    const env = validEnv({
+      [RELAY_ACK_VAR]: RELAY_ACK_VALUE,
+      TRELLIS_LISTEN_HOST: "127.0.0.1",
+      TRELLIS_LISTEN_PORT: String(port),
+      TRELLIS_ISSUER: base,
+      TRELLIS_ORIGIN: base,
+    });
+    const emitido: Challenge = {
+      type: "challenge",
+      nonce: NONCE_A,
+      issuedAt: Date.now(),
+      origin: base,
+    };
+    spies.issue.mockReturnValue(emitido);
+    const injetado = vi.fn().mockResolvedValue({ valid: false });
+
+    const app = createApp(env, { verifier: { verify: injetado } });
+    aberta = app;
+    await new Promise<void>((ok) => app.bridge.server.listen(app.port, app.host, ok));
+
+    const auth = await fetch(
+      `${base}/auth?client_id=forgejo&response_type=code&scope=openid&redirect_uri=${encodeURIComponent(
+        env["TRELLIS_REDIRECT_URI"] ?? "",
+      )}&state=s`,
+      { redirect: "manual" },
+    );
+    const cookies = auth.headers.getSetCookie().map((c) => c.split(";")[0] ?? "").join("; ");
+    await (
+      await fetch(new URL(auth.headers.get("location") ?? "", base), { headers: { cookie: cookies } })
+    ).text();
+    await (
+      await fetch(`${base}/phone`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(validBody(NONCE_A)),
+      })
+    ).text();
+
+    expect(injetado).toHaveBeenCalledTimes(1);
+    expect(spies.verify).not.toHaveBeenCalled();
   });
 });

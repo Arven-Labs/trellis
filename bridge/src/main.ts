@@ -3,7 +3,7 @@ import { createApp } from "./app.js";
 // Ponto de entrada fino: a lógica está em `createApp` (testada). Sem teste próprio.
 try {
   const app = createApp(process.env);
-  // Erro do `listen` (porta em uso, host inválido) sai no mesmo formato, sem stack.
+  // Erro do servidor (porta em uso, host inválido; vale também depois do listen) sai no mesmo formato, sem stack.
   app.bridge.server.once("error", (e) => {
     console.error(`ponte: ${e.message}`);
     process.exit(1);
