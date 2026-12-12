@@ -15,6 +15,6 @@ try {
     console.log(`ponte ouvindo em ${app.host}:${app.port}`);
   });
 } catch (e) {
-  console.error(`ponte: ${e instanceof Error ? e.message : "falha ao iniciar"}`);
+  console.error(e);
   process.exit(1);
 }
