@@ -16,7 +16,7 @@ export function qrPayload(config: BridgeConfig, challenge: Challenge): string {
 // texto do HTML (só módulos do QR), e a CSP `default-src 'none'` da tela segue valendo.
 export function createLoginRenderer(config: BridgeConfig): (challenge: Challenge) => string {
   return (challenge) => {
-    const qr = qrcode(0, "M");
+    const qr = qrcode(0, "L");
     qr.addData(qrPayload(config, challenge));
     qr.make();
     const svg = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true });
