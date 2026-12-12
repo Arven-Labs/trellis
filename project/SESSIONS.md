@@ -2,6 +2,13 @@
 
 Mais recente no topo.
 
+### 2026-12-11 — Sessão 10 (OVERVIEW atualizado; bloqueio da 3a dispensado)
+
+- **OVERVIEW.md** atualizado para o estado da PoC (PR #179, mesclado; CI lido no `headRefOid` `1be9c54`: `guard` e `CI Private Files` verdes).
+- **Dispensa do bloqueio da 3a (decisão do dono, 2026-12-11):** a fatia 3a deixa de esperar o `truthid-sdk` 0.3.x e pode usar o 0.2.1 do npm, **só para a PoC**. Confirmado hoje: `npm view truthid-sdk version` ainda dá 0.2.1.
+- **Continua pendente:** o `truthid-sdk` 0.3.x publicado (trocar o 0.2.1 quando sair); o alcance real do `ws` pelo `viem` 1.x (as 3 vulnerabilidades altas, **não medido**; a etapa 0 da 3a mede); a P-08 (relay de QR) antes de abrir o forge a mais gente. A 3a ainda precisa de plano próprio (plan mode), testes primeiro, mutações e `security-auditor` (toca autenticação, §4).
+- **Não escrevi código.** Próximo passo: plano da 3a.
+
 ### 2026-12-09 — Sessão 9 (fatia 3 da ponte: etapa 0 do SDK real; 3a bloqueada)
 
 - **Pedido**: seguir a fatia 3 da P-06 (plan mode). O plano aprovado a dividia em 3a (SDK real, QR, `main`, trava do relay) e 3b (Forgejo real no CI); a etapa 0 era medir o `truthid-sdk` antes de qualquer código.
