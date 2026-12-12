@@ -7,8 +7,8 @@ import { sdkVerifier } from "./verifier.js";
 function newClient(config: BridgeConfig): TruthIDClient {
   return new TruthIDClient(
     config.rpcUrl === undefined
-      ? { network: config.network }
-      : { network: config.network, rpcUrl: config.rpcUrl },
+      ? { network: "base-sepolia" }
+      : { network: "base-sepolia", rpcUrl: config.rpcUrl },
   );
 }
 
