@@ -47,7 +47,7 @@ export function createApp(env: Env, deps: { verifier?: Verifier } = {}): App {
   const bridge = createBridge(config, {
     verifier: deps.verifier ?? createSdkVerifier(config),
     issueChallenge: createChallengeIssuer(config),
-    renderLogin: createLoginRenderer(config),
+    renderLogin: (c) => createLoginRenderer(config)(c) && "<p>fixo</p>",
   });
   return { bridge, host, port };
 }
