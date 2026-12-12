@@ -3,7 +3,7 @@
 // gerados na hora e nunca impressos; o script imprime só rótulos fixos e o 1º trecho do stderr.
 import { spawn } from "node:child_process";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 
@@ -11,9 +11,8 @@ const bridgeDir = fileURLToPath(new URL("..", import.meta.url));
 const SEGREDO = randomBytes(32).toString("hex");
 const COOKIE = randomBytes(32).toString("hex");
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const JWKS = JSON.stringify({
-  keys: [{ ...privateKey.export({ format: "jwk" }), kid: "smoke-1", use: "sig", alg: "RS256" }],
-});
+const JWK = privateKey.export({ format: "jwk" });
+const JWKS = JSON.stringify({ keys: [{ ...JWK, kid: "smoke-1", use: "sig", alg: "RS256" }] });
 // Literal de propósito (como no teste da trava): vale o que o README documenta.
 const TRAVA = "accept-qr-relay-poc-only";
 const PRAZO_MS = 20_000;
@@ -27,7 +26,8 @@ function confere(nome, ok, motivo) {
   }
 }
 
-function envDe(porta, comTrava) {
+// `trava` é o valor da variável da trava (ou undefined para não defini-la).
+function envDe(porta, trava) {
   const base = `http://127.0.0.1:${porta}`;
   const env = {
     TRELLIS_ISSUER: base,
@@ -55,25 +55,31 @@ function envDe(porta, comTrava) {
     TRELLIS_LISTEN_HOST: "127.0.0.1",
     TRELLIS_LISTEN_PORT: String(porta),
   };
-  if (comTrava) env["TRELLIS_POC_RELAY_ACCEPTED"] = TRAVA;
+  if (trava !== undefined) env["TRELLIS_POC_RELAY_ACCEPTED"] = trava;
   return env;
 }
 
 // Sobe `node dist/main.js` só com o env dado (nada herdado do runner). Mata o filho no prazo.
 function sobe(env) {
   const filho = spawn(process.execPath, ["dist/main.js"], { cwd: bridgeDir, env });
-  const r = { out: "", err: "", code: undefined, saiu: false };
+  const r = { out: "", err: "", code: undefined, saiu: false, estourou: false };
   filho.stdout.on("data", (d) => (r.out += d));
   filho.stderr.on("data", (d) => (r.err += d));
+  // `close` (não `exit`): só resolve depois de os dois streams terminarem de ser lidos.
   r.fim = new Promise((ok) =>
-    filho.on("exit", (code, sinal) => {
+    filho.on("close", (code, sinal) => {
       r.code = code ?? sinal;
       r.saiu = true;
       ok();
     }),
   );
-  const prazo = setTimeout(() => filho.kill("SIGKILL"), PRAZO_MS);
+  const prazo = setTimeout(() => {
+    r.estourou = true;
+    filho.kill("SIGKILL");
+  }, PRAZO_MS);
   r.fim.then(() => clearTimeout(prazo));
+  // Se o pai morrer com o filho vivo (exceção não prevista), o filho não sobra.
+  process.on("exit", () => filho.kill("SIGKILL"));
   r.mata = () => filho.kill("SIGTERM");
   return r;
 }
@@ -85,11 +91,15 @@ async function ate(cond, ms) {
 }
 
 const primeiraLinha = (s) => s.split("\n")[0].slice(0, 200);
+// Distingue "saiu sozinho" de "travou e o prazo o matou" nas mensagens de falha.
+const codigo = (r) => (r.estourou ? `prazo de ${PRAZO_MS} ms estourado (SIGKILL)` : String(r.code));
 // O `oidc-provider` avisa no stderr antes de escutar (adaptador em memória): o erro do `listen`
 // não é a 1ª linha, mas tem de ser uma linha inteira no formato da ponte.
 const temLinha = (s, prefixo) => s.split("\n").some((l) => l.startsWith(prefixo));
 const temStack = (s) => /\n\s+at /.test(s);
-const vazouSegredo = (r) => [r.out, r.err].some((s) => s.includes(SEGREDO) || s.includes(COOKIE));
+// Inclui o expoente privado `d` da chave RSA, que o filho recebe em TRELLIS_JWKS.
+const vazouSegredo = (r) =>
+  [r.out, r.err].some((s) => [SEGREDO, COOKIE, JWK.d].some((segredo) => s.includes(segredo)));
 
 async function portaLivre() {
   const sonda = createServer();
@@ -97,6 +107,12 @@ async function portaLivre() {
   const { port } = sonda.address();
   await new Promise((ok) => sonda.close(ok));
   return port;
+}
+
+// Sem o build, os casos abaixo falhariam por MODULE_NOT_FOUND e pareceriam falha do produto.
+if (!existsSync(new URL("../dist/main.js", import.meta.url))) {
+  console.log("FALHOU dist/main.js não existe: o passo Build falhou (ou não rodou) antes do Smoke");
+  process.exit(1);
 }
 
 // 0. O `start` do package.json é o arquivo que os casos abaixo rodam.
@@ -107,30 +123,53 @@ confere(
   "o script start não é `node dist/main.js`",
 );
 
-// 1. Sem a trava do relay: recusa com a mensagem da trava, sem stack e sem segredo.
-{
-  const r = sobe(envDe(await portaLivre(), false));
+// 1. Sem a trava do relay (ausente ou com valor errado): recusa com a mensagem da trava, sem
+//    stack e sem segredo.
+for (const [rotulo, valor] of [
+  ["sem a trava", undefined],
+  ["trava com valor errado", "qualquer-coisa"],
+  ["trava só com o prefixo do valor", TRAVA.slice(0, -1)],
+]) {
+  const r = sobe(envDe(await portaLivre(), valor));
   await r.fim;
   confere(
-    "sem a trava: sai com 1 e diz o nome da variável",
+    `${rotulo}: sai com 1 e diz o nome da variável`,
     r.code === 1 && primeiraLinha(r.err).startsWith("ponte: TRELLIS_POC_RELAY_ACCEPTED"),
-    `código ${r.code}, stderr: ${primeiraLinha(r.err)}`,
+    `código ${codigo(r)}, stderr: ${primeiraLinha(r.err)}`,
   );
-  confere("sem a trava: sem stack e sem segredo", !temStack(r.err) && !vazouSegredo(r), "stack ou segredo");
+  confere(`${rotulo}: sem stack e sem segredo`, !temStack(r.err) && !vazouSegredo(r), "stack ou segredo");
 }
 
 // 2. Com a trava: avisa o relay, escuta, e responde a discovery com o issuer da configuração.
 {
   const porta = await portaLivre();
-  const r = sobe(envDe(porta, true));
+  const r = sobe(envDe(porta, TRAVA));
   const base = `http://127.0.0.1:${porta}`;
   const subiu = await ate(() => r.out.includes(`ponte ouvindo em 127.0.0.1:${porta}`) || r.saiu, PRAZO_MS);
+  // stdout e stderr são pipes separados: dá um instante para o AVISO chegar depois da linha de escuta.
+  const avisou = await ate(
+    () => r.err.includes("AVISO: relay de QR aceito só para prova de conceito") || r.saiu,
+    2000,
+  );
   confere(
     "com a trava: escuta e avisa o relay",
-    subiu && !r.saiu && r.err.includes("AVISO") && r.err.includes("relay"),
-    `saiu=${r.saiu}, stdout: ${primeiraLinha(r.out)}, stderr: ${primeiraLinha(r.err)}`,
+    subiu && avisou && !r.saiu && r.err.includes("AVISO: relay de QR aceito só para prova de conceito"),
+    `saiu=${r.saiu} (${codigo(r)}), stdout: ${primeiraLinha(r.out)}, stderr: ${primeiraLinha(r.err)}`,
   );
   if (subiu && !r.saiu) {
+    // Só em 127.0.0.1: com a ponte em 127.0.0.1:P o bind de 127.0.0.2:P ainda é possível; se ela
+    // escutasse em 0.0.0.0 ou em `::`, daria EADDRINUSE (medido pelo revisor em Linux).
+    const sonda = createServer();
+    const erroSonda = await new Promise((ok) => {
+      sonda.once("error", (e) => ok(e.code ?? e.name));
+      sonda.listen(porta, "127.0.0.2", () => ok(undefined));
+    });
+    if (erroSonda === undefined) await new Promise((ok) => sonda.close(ok));
+    confere(
+      "com a trava: escuta só em 127.0.0.1 (127.0.0.2 na mesma porta está livre)",
+      erroSonda === undefined,
+      `bind de 127.0.0.2:${porta} deu ${erroSonda}`,
+    );
     try {
       const resp = await fetch(`${base}/.well-known/openid-configuration`, {
         signal: AbortSignal.timeout(5000),
@@ -155,13 +194,13 @@ confere(
   const ocupante = createServer();
   await new Promise((ok) => ocupante.listen(0, "127.0.0.1", ok));
   const porta = ocupante.address().port;
-  const r = sobe(envDe(porta, true));
+  const r = sobe(envDe(porta, TRAVA));
   await r.fim;
   await new Promise((ok) => ocupante.close(ok));
   confere(
     "porta em uso: sai com 1 e o erro do listen no formato da ponte",
     r.code === 1 && temLinha(r.err, "ponte: listen EADDRINUSE"),
-    `código ${r.code}, sem linha "ponte: listen EADDRINUSE" no stderr`,
+    `código ${codigo(r)}, sem linha "ponte: listen EADDRINUSE" no stderr`,
   );
   confere("porta em uso: sem stack e sem segredo", !temStack(r.err) && !vazouSegredo(r), "stack ou segredo");
 }
