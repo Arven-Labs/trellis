@@ -8,7 +8,7 @@ function newClient(config: BridgeConfig): TruthIDClient {
   return new TruthIDClient(
     config.rpcUrl === undefined
       ? { network: config.network }
-      : { network: config.network, rpcUrl: config.rpcUrl },
+      : { network: config.network },
   );
 }
 
