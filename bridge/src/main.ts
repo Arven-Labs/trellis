@@ -1,6 +1,6 @@
 import { createApp } from "./app.js";
 
-// Ponto de entrada fino: a lógica está em `createApp` (testada). Sem teste próprio.
+// Ponto de entrada fino: a lógica está em `createApp` (testada). O que é só dele (saída, código de saída, escuta) tem o smoke em `bridge/smoke/`.
 try {
   const app = createApp(process.env);
   // Erro do servidor (porta em uso, host inválido; vale também depois do listen) sai no mesmo formato, sem stack.
