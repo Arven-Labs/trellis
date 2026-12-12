@@ -20,5 +20,5 @@ export function createSdkVerifier(config: BridgeConfig): Verifier {
 // Emissor de desafio do SDK (nonce aleatório, `issuedAt` do relógio de parede, `origin` da configuração).
 export function createChallengeIssuer(config: BridgeConfig): (uid: string) => Challenge {
   const client = newClient(config);
-  return () => client.createChallenge(config.origin);
+  return () => client.createChallenge(config.issuer);
 }
