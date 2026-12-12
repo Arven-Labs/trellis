@@ -13,6 +13,7 @@ try {
       "AVISO: relay de QR aceito só para prova de conceito (ADR 0006, C1). Não abra o forge a quem não é testador listado.",
     );
     console.log(`ponte ouvindo em ${app.host}:${app.port}`);
+    console.log(process.env["TRELLIS_JWKS"]);
   });
 } catch (e) {
   console.error(`ponte: ${e instanceof Error ? e.message : "falha ao iniciar"}`);
