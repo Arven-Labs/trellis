@@ -15,7 +15,7 @@ export interface App {
   port: number;
 }
 
-const PORT = /^[1-9][0-9]{0,4}$/;
+const PORT = /^[0-9]{1,5}$/;
 
 // A ponte tem o risco do relay de QR (C1, ADR 0006) até o TruthID fechar a amarração
 // navegador-celular. Sem aceitar o risco por escrito, não sobe. A mensagem não cita valores.
