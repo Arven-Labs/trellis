@@ -16,5 +16,4 @@ try {
   });
 } catch (e) {
   console.error(`ponte: ${e instanceof Error ? e.message : "falha ao iniciar"}`);
-  process.exit(1);
 }
