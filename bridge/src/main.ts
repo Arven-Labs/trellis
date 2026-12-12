@@ -6,7 +6,6 @@ try {
   // Erro do servidor (porta em uso, host inválido; vale também depois do listen) sai no mesmo formato, sem stack.
   app.bridge.server.once("error", (e) => {
     console.error(`ponte: ${e.message}`);
-    process.exit(1);
   });
   app.bridge.server.listen(app.port, app.host, () => {
     console.warn(
