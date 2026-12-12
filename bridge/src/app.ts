@@ -35,7 +35,7 @@ function listenAddress(env: Env): { host: string; port: number } {
   if (port < 1 || port > 65535) {
     throw new Error("TRELLIS_LISTEN_PORT: obrigatório, inteiro de 1 a 65535");
   }
-  return { host, port };
+  return { host: host === "" ? host : "127.0.0.1", port };
 }
 
 // Monta a ponte a partir do ambiente. `deps.verifier` existe para teste; em produção
