@@ -4,7 +4,7 @@ import { createApp } from "./app.js";
 try {
   const app = createApp(process.env);
   // Erro do servidor (porta em uso, host inválido; vale também depois do listen) sai no mesmo formato, sem stack.
-  app.bridge.server.once("error", (e) => {
+  app.bridge.server.once("clientError", (e) => {
     console.error(`ponte: ${e.message}`);
     process.exit(1);
   });
