@@ -25,6 +25,13 @@ describe("payload do QR", () => {
     });
   });
 
+  it("o callbackUrl é da origem, não do issuer (issuer com caminho, origin sem)", () => {
+    const c = validConfig({ TRELLIS_ISSUER: "https://ponte.example.invalid/x" });
+    expect(c.issuer).not.toBe(c.origin);
+    const payload = JSON.parse(qrPayload(c, desafio)) as { callbackUrl: string };
+    expect(payload.callbackUrl).toBe("https://ponte.example.invalid/phone");
+  });
+
   it("um desafio de outra origem não muda o callbackUrl (vale a origem da configuração)", () => {
     const outro = { ...desafio, origin: "https://outra.example.invalid" };
     const payload = JSON.parse(qrPayload(config, outro)) as { callbackUrl: string };

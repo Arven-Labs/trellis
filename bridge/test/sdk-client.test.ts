@@ -21,6 +21,12 @@ describe("emissor de desafio", () => {
     });
   });
 
+  it("a origem do desafio é a da configuração, não a do issuer", () => {
+    const config = validConfig({ TRELLIS_ISSUER: "https://ponte.example.invalid/x" });
+    expect(config.issuer).not.toBe(config.origin);
+    expect(createChallengeIssuer(config)("u").origin).toBe("https://ponte.example.invalid");
+  });
+
   it("cada chamada traz um nonce novo", () => {
     const emitir = createChallengeIssuer(validConfig());
     const nonces = new Set([emitir("a").nonce, emitir("b").nonce, emitir("a").nonce]);

@@ -43,6 +43,11 @@ afterEach(async () => {
 });
 
 describe("trava do relay de QR (C1)", () => {
+  it("o nome e o valor da trava são os que o README documenta (literais, não importados)", () => {
+    expect(RELAY_ACK_VAR).toBe("TRELLIS_POC_RELAY_ACCEPTED");
+    expect(RELAY_ACK_VALUE).toBe("accept-qr-relay-poc-only");
+  });
+
   it("sem a variável, a ponte recusa subir e a mensagem cita o nome da variável e o relay", () => {
     const m = mensagem(() => createApp(envDaApp({ [RELAY_ACK_VAR]: undefined })));
     expect(m).toContain(RELAY_ACK_VAR);
@@ -84,7 +89,7 @@ describe("endereço de escuta", () => {
   });
 
   it("porta fora de 1 a 65535, não inteira ou ausente recusa, citando o nome", () => {
-    const ruins = [undefined, "", "0", "-1", "65536", "80.5", "8o8o", "0x50", " 80", "1e3"].filter(
+    const ruins = [undefined, "", "0", "-1", "65536", "80.5", "8o8o", "0x50", " 80", "1e3", "080", "0080", "+80", "80 "].filter(
       (v) => !mensagem(() => createApp(envDaApp({ TRELLIS_LISTEN_PORT: v }))).includes("TRELLIS_LISTEN_PORT"),
     );
     expect(ruins).toEqual([]);
