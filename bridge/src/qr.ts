@@ -8,7 +8,7 @@ export function qrPayload(config: BridgeConfig, challenge: Challenge): string {
   return JSON.stringify({
     action: "truthid-auth",
     challenge,
-    callbackUrl: `${config.origin}/phone`,
+    callbackUrl: `${config.issuer}/phone`,
   });
 }
 
