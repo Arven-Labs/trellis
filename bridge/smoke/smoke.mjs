@@ -85,6 +85,9 @@ async function ate(cond, ms) {
 }
 
 const primeiraLinha = (s) => s.split("\n")[0].slice(0, 200);
+// O `oidc-provider` avisa no stderr antes de escutar (adaptador em memória): o erro do `listen`
+// não é a 1ª linha, mas tem de ser uma linha inteira no formato da ponte.
+const temLinha = (s, prefixo) => s.split("\n").some((l) => l.startsWith(prefixo));
 const temStack = (s) => /\n\s+at /.test(s);
 const vazouSegredo = (r) => [r.out, r.err].some((s) => s.includes(SEGREDO) || s.includes(COOKIE));
 
@@ -157,8 +160,8 @@ confere(
   await new Promise((ok) => ocupante.close(ok));
   confere(
     "porta em uso: sai com 1 e o erro do listen no formato da ponte",
-    r.code === 1 && primeiraLinha(r.err).startsWith("ponte: listen EADDRINUSE"),
-    `código ${r.code}, stderr: ${primeiraLinha(r.err)}`,
+    r.code === 1 && temLinha(r.err, "ponte: listen EADDRINUSE"),
+    `código ${r.code}, sem linha "ponte: listen EADDRINUSE" no stderr`,
   );
   confere("porta em uso: sem stack e sem segredo", !temStack(r.err) && !vazouSegredo(r), "stack ou segredo");
 }
