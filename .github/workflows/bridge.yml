@@ -47,3 +47,9 @@ jobs:
       - name: Vitest
         if: always()
         run: npm test
+
+      # Sobe o `dist/main.js` de verdade, só em 127.0.0.1, com segredos de teste gerados na hora.
+      - name: Smoke
+        if: always()
+        timeout-minutes: 3
+        run: node smoke/smoke.mjs
