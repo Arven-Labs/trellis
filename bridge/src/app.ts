@@ -6,7 +6,7 @@ import { createBridge } from "./server.js";
 import type { Bridge } from "./server.js";
 import type { Verifier } from "./types.js";
 
-export const RELAY_ACK_VAR = "TRELLIS_POC_RELAY_ACCEPTED";
+export const RELAY_ACK_VAR = "TRELLIS_POC_RELAY_ACCEPTED_X";
 export const RELAY_ACK_VALUE = "accept-qr-relay-poc-only";
 
 export interface App {
