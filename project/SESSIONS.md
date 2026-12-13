@@ -2,6 +2,14 @@
 
 Mais recente no topo.
 
+### 2026-12-13 — Sessão 14 (P-07: ritmo real de releases do Forgejo)
+
+- **Pedido**: o dono escolheu medir a P-07 (sessão individual, plano aprovado com "manda bala"). Só docs; nenhum código, CI ou dependência mudou. Premissa conferida antes: `pesquisa/forgejo.md:282` dizia "não medido" e o ADR 0005 repetia (`grep` de "P-07" em `adr/`, `pesquisa/` e `SESSIONS.md`).
+- **Medido** (API pública do Codeberg, `curl`, 2026-12-13, 129 releases, 3 pré-lançamentos, 0 rascunhos): na janela do Gitea (2025-11-22 a 2026-11-15), **38 tags em 21 datas**, 0 pré-lançamentos; **linha 15 LTS: 12 tags** (`v15.0.0` a `v15.0.11`), intervalos entre datas de 6 a 29 dias; fev e nov (até o dia 15) sem release. O calendário planejado confere (`v15.0.0` em 04-16, `v16.0.0` em 07-16, `v17.0.0` em 10-15). Última: `v15.0.13` e `v17.0.3` em 2026-12-10.
+- **Avisos de segurança: não comparável.** `forgejo/security-announcements` tem 15 issues na janela (14 anúncios de release e 1 `CVE-2026-20896`), 1 issue por release; o Gitea conta advisories (196). Não li os anúncios, então não sei quantos CVEs há por issue.
+- **Não verificado**: a contagem de "18 releases" do Gitea não foi refeita (não sei se exclui pré-lançamentos além dos `-rc0`); o espelho do GitHub do Forgejo; conteúdo dos anúncios. Dois números meus saíram errados no rascunho (intervalo "2 dias a 6 semanas" e "2 linhas" do Gitea) e foram corrigidos ao reconferir.
+- **Efeito**: ADR 0005 anota a medição, que **não muda a decisão**; P-07 resolvida. Em aberto, sem mudança: P-06 (`truthid-sdk` 0.3.x, onde a ponte roda), P-08.
+
 ### 2026-12-12 — Sessão 13 (triagem dos alertas do Dependabot: `ws`)
 
 - **Pedido**: `/dependencias trellis` (abertura da sessão: 4 alertas abertos). Só leitura e dispensa; nenhum código nem lockfile mudou.
